@@ -13,7 +13,11 @@ namespace race_ai::probe {
 namespace {
 
 constexpr std::size_t kGatewaySize = 0x1000;
-constexpr std::size_t kPatchSize = 5;
+// A nop and then the jump. The function that the interpreter called returns to
+// the first of these bytes, and when Windows unwinds from there it takes a jump
+// out of the function for the end of it: it would then look for the caller in
+// the wrong place, and the game could no longer catch its own exceptions.
+constexpr std::size_t kPatchSize = 6;
 // mov eax, [rip + disp32], the instruction that the jump takes the place of.
 constexpr std::uint8_t kReplaced[2] = {0x8b, 0x05};
 constexpr std::size_t kReplacedSize = 6;
@@ -231,11 +235,12 @@ bool InterpreterTap::Write(const char** problem) noexcept {
     return false;
   }
   std::uint8_t replacement[kPatchSize] = {};
-  replacement[0] = 0xe9;
+  replacement[0] = 0x90;
+  replacement[1] = 0xe9;
   const std::uint64_t patch_site = AddressOf(site_);
-  const std::int32_t relative =
-      static_cast<std::int32_t>(AddressOf(gateway_) - (patch_site + 5));
-  std::memcpy(replacement + 1, &relative, sizeof(relative));
+  const std::int32_t relative = static_cast<std::int32_t>(
+      AddressOf(gateway_) - (patch_site + kPatchSize));
+  std::memcpy(replacement + 2, &relative, sizeof(relative));
   active_.store(true, std::memory_order_release);
   const bool written =
       WriteCode(patch_site, replacement, sizeof(replacement), problem);
@@ -264,13 +269,14 @@ bool InterpreterTap::Restore(std::string* error) {
   active_.store(false, std::memory_order_release);
   const std::uint64_t patch_site = AddressOf(site_);
   const auto* bytes = reinterpret_cast<const std::uint8_t*>(patch_site);
-  if (bytes[0] != 0xe9) {
+  if (bytes[0] != 0x90 || bytes[1] != 0xe9) {
     *error = "interpreter tap site no longer contains our jump; left untouched";
     return false;
   }
   std::int32_t relative = 0;
-  std::memcpy(&relative, bytes + 1, sizeof(relative));
-  if (patch_site + 5 + static_cast<std::int64_t>(relative) != AddressOf(gateway_)) {
+  std::memcpy(&relative, bytes + 2, sizeof(relative));
+  if (patch_site + kPatchSize + static_cast<std::int64_t>(relative) !=
+      AddressOf(gateway_)) {
     *error = "interpreter tap site belongs to another detour; left untouched";
     return false;
   }
