@@ -17,6 +17,9 @@ fixes what could crash or freeze the game.
   first. So both should run, whichever loads first. Before, VISE could not run its scripts properly when Formula GTA was
   first, and Formula GTA did nothing at all when VISE was (#3).
 - The mod now really checks that the game is build 1.0.2.1 and stays off on any other. Before, part of that check never ran.
+- Tequila and Suspect change one of the game instructions the mod recognizes before mods load. The mod now accepts that
+  launcher-written form, keeps its behaviour while hooked, and puts it back on removal. Before, the mod did not recognize
+  the game in these two launchers.
 - When the mod does not recognize the game, the F12 window says so. Before, it looked as if the mod was working.
 - Closing the game no longer hangs for several seconds because of the mod, and the game no longer crashes when a launcher or
   mod manager unloads the mod while it runs.

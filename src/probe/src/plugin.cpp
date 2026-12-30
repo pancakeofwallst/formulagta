@@ -2754,6 +2754,11 @@ constexpr std::uint64_t kNativeCallRva = 0x03DE7511u;
 constexpr std::uint8_t kNativeCallSequence[14] = {
     0x8b, 0x05, 0x15, 0x16, 0x02, 0x03, 0x49, 0x8b,
     0x44, 0xc5, 0x00, 0x80, 0xb8, 0x08};
+// Tequila and Suspect rewrite the load in the running game as mov eax, 0; nop.
+// The instruction still fills the same six bytes and the rest is unchanged.
+constexpr std::uint8_t kNativeCallSequenceZeroed[14] = {
+    0xb8, 0x00, 0x00, 0x00, 0x00, 0x90, 0x49, 0x8b,
+    0x44, 0xc5, 0x00, 0x80, 0xb8, 0x08};
 constexpr std::uint64_t kConfigConsumerRva = 0x01751B20u;
 constexpr std::uint8_t kConfigConsumerPrologue[8] = {
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54};
@@ -5341,6 +5346,9 @@ struct CodeFingerprint {
   std::uint64_t rva;
   const std::uint8_t* bytes;
   std::size_t size;
+  // A known launcher-written form of the same bytes, if there is one.
+  const std::uint8_t* alternate = nullptr;
+  std::size_t alternate_size = 0;
 };
 
 constexpr std::uint8_t kGetGameTimer[] = {
@@ -5361,7 +5369,8 @@ constexpr CodeFingerprint kFingerprints[] = {
     {0x04a8c870u, kRubberBandingSet, sizeof(kRubberBandingSet)},
     {0x04bd6770u, kDriverAbility, sizeof(kDriverAbility)},
     {0x044c9120u, kDriveToCoord, sizeof(kDriveToCoord)},
-    {kNativeCallRva, kNativeCallSequence, sizeof(kNativeCallSequence)},
+    {kNativeCallRva, kNativeCallSequence, sizeof(kNativeCallSequence),
+     kNativeCallSequenceZeroed, sizeof(kNativeCallSequenceZeroed)},
     {hook_sites::kDriveCommandRva, hook_sites::kDriveCommandPrologue,
      sizeof(hook_sites::kDriveCommandPrologue)},
     {hook_sites::kVehicleLimitSetterRva,
@@ -5384,6 +5393,11 @@ bool MatchesBuildFingerprints(std::uint64_t base, std::string* hooked = nullptr)
     const std::uint64_t address = base + fingerprint.rva;
     if (!ReadProcessBlock(address, bytes, sizeof(bytes))) return false;
     if (std::memcmp(bytes, fingerprint.bytes, fingerprint.size) == 0) continue;
+    if (fingerprint.alternate != nullptr &&
+        fingerprint.alternate_size == fingerprint.size &&
+        std::memcmp(bytes, fingerprint.alternate, fingerprint.size) == 0) {
+      continue;
+    }
     if (++jumps > kMostHookedFingerprints ||
         !InlineDetour::IsJump(address, bytes, sizeof(bytes))) {
       return false;

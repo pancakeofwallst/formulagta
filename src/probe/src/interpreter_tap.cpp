@@ -21,6 +21,11 @@ constexpr std::size_t kPatchSize = 6;
 // mov eax, [rip + disp32], the instruction that the jump takes the place of.
 constexpr std::uint8_t kReplaced[2] = {0x8b, 0x05};
 constexpr std::size_t kReplacedSize = 6;
+// The launchers of Tequila and Suspect rewrite that load in memory as
+// mov eax, 0; nop. It fills the same six bytes and is what the game runs, so
+// the gateway has to replay it and Restore has to put it back.
+constexpr std::uint8_t kReplacedWithZero[] = {
+    0xb8, 0x00, 0x00, 0x00, 0x00, 0x90};
 // Behind the address that the gateway pushes, so that a call from it finds the
 // stack as Windows wants it.
 constexpr std::uint32_t kAlignment = 0x08;
@@ -123,13 +128,18 @@ std::vector<std::uint8_t> MakeGateway(std::uint64_t site,
   const std::uint8_t restores[] = {0x5f, 0x5e, 0x5d, 0x5b, 0x5a, 0x59, 0x58, 0x9d};
   code.insert(code.end(), std::begin(restores), std::end(restores));
   Append(&code, {0x48, 0x8d, 0x64, 0x24, 0x10});  // lea rsp, [rsp+0x10]
-  // The replaced instruction, which reads a place relative to its own:
-  // mov rax, that place; mov eax, [rax].
-  std::int32_t relative = 0;
-  std::memcpy(&relative, original + sizeof(kReplaced), sizeof(relative));
-  Append(&code, {0x48, 0xb8});
-  AppendU64(&code, site + kReplacedSize + static_cast<std::int64_t>(relative));
-  Append(&code, {0x8b, 0x00});
+  if (std::memcmp(original, kReplacedWithZero, kReplacedSize) == 0) {
+    // A launcher zeroed the result. Nothing here depends on its own address.
+    Append(&code, {0xb8, 0x00, 0x00, 0x00, 0x00, 0x90});
+  } else {
+    // The replaced instruction, which reads a place relative to its own:
+    // mov rax, that place; mov eax, [rax].
+    std::int32_t relative = 0;
+    std::memcpy(&relative, original + sizeof(kReplaced), sizeof(relative));
+    Append(&code, {0x48, 0xb8});
+    AppendU64(&code, site + kReplacedSize + static_cast<std::int64_t>(relative));
+    Append(&code, {0x8b, 0x00});
+  }
   Append(&code, {0xff, 0x25, 0x00, 0x00, 0x00, 0x00});
   const std::int32_t resume = static_cast<std::int32_t>(code.size() - after_push);
   std::memcpy(code.data() + after_push - sizeof(resume), &resume, sizeof(resume));
@@ -183,9 +193,20 @@ bool InterpreterTap::Prepare(std::uint64_t interpreter_site,
     return false;
   }
   auto* site = reinterpret_cast<std::uint8_t*>(interpreter_site);
+  std::uint8_t actual[sizeof(expected_)] = {};
+  std::memcpy(actual, expected_site_bytes, expected_size);
   if (std::memcmp(site, expected_site_bytes, expected_size) != 0) {
-    *error = "expected interpreter bytes do not match the live image";
-    return false;
+    const bool replaced_with_zero =
+        expected_size >= kReplacedSize &&
+        std::memcmp(site, kReplacedWithZero, kReplacedSize) == 0 &&
+        std::memcmp(site + kReplacedSize,
+                    expected_site_bytes + kReplacedSize,
+                    expected_size - kReplacedSize) == 0;
+    if (!replaced_with_zero) {
+      *error = "expected interpreter bytes do not match the live image";
+      return false;
+    }
+    std::memcpy(actual, kReplacedWithZero, kReplacedSize);
   }
   std::wstring wide_error;
   gateway_ = AllocateGatewayNear(interpreter_site, &wide_error);
@@ -196,7 +217,7 @@ bool InterpreterTap::Prepare(std::uint64_t interpreter_site,
   std::size_t pushes = 0;
   std::size_t covered = 0;
   const std::vector<std::uint8_t> gateway =
-      MakeGateway(interpreter_site, expected_site_bytes,
+      MakeGateway(interpreter_site, actual,
                   &InterpreterTap::Dispatch, &pushes, &covered);
   if (gateway.size() > kUnwindEntryAt ||
       std::llabs(static_cast<long long>(AddressOf(gateway_) - interpreter_site)) >= INT32_MAX) {
@@ -220,7 +241,7 @@ bool InterpreterTap::Prepare(std::uint64_t interpreter_site,
   site_ = site;
   callback_ = callback;
   current_.store(this, std::memory_order_release);
-  std::memcpy(expected_, expected_site_bytes, expected_size);
+  std::memcpy(expected_, actual, expected_size);
   return true;
 }
 
