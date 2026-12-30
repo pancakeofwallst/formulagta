@@ -40,6 +40,16 @@ std::string Number(double value, int decimals = 1) {
   return text;
 }
 
+// The name of a file for the log. Windows allows names that are no valid text,
+// and turning one of those into UTF-8 throws.
+std::string NameOf(const std::filesystem::path& file) {
+  try {
+    return file.filename().u8string();
+  } catch (const std::exception&) {
+    return "(unreadable)";
+  }
+}
+
 }  // namespace
 
 RaceDirector::RaceDirector(RaceDirectorOptions options,
@@ -62,7 +72,7 @@ int RaceDirector::Load() {
   std::sort(files.begin(), files.end());
   for (const std::filesystem::path& file : files) {
     try {
-      if (std::filesystem::file_size(file) > kMaximumFileBytes) {
+      if (std::filesystem::file_size(file, error) > kMaximumFileBytes) {
         throw std::runtime_error("file too large");
       }
       std::ifstream input(file, std::ios::binary);
@@ -98,7 +108,7 @@ int RaceDirector::Load() {
       }
       courses_.push_back(std::move(course));
     } catch (const std::exception& problem) {
-      log_("course_rejected file=" + file.filename().u8string() +
+      log_("course_rejected file=" + NameOf(file) +
            " reason=" + problem.what());
     }
   }
@@ -400,7 +410,13 @@ void RaceDirector::Learn(const RaceRecord& race) {
     log_("course_not_learned reason=wet road");
     return;
   }
-  LearnResult result = LearnFromRace(race);
+  LearnResult result;
+  try {
+    result = LearnFromRace(race);
+  } catch (const std::exception& problem) {
+    result.ok = false;
+    result.reason = problem.what();
+  }
   if (!result.ok) {
     status_ = "Course not learned: " + result.reason;
     log_("course_not_learned reason=" + result.reason);

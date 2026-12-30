@@ -9,7 +9,7 @@ namespace race_ai::core {
 
 // The in-game Luau panel writes one atomic object through vise.storage. Keep
 // this small contract separate from the full configuration schema: the full
-// file supplies calibration values, while the live panel only owns these five
+// file supplies calibration values, while the live panel only owns these six
 // user-facing controls.
 struct LiveMenuConfig {
   bool enabled = true;
@@ -19,9 +19,17 @@ struct LiveMenuConfig {
   // Max Verstappen mode ("verstappen"). Files of older versions do not have it,
   // which means off.
   bool extra_speed = false;
+  // Fun mode ("funMode"), missing in older files as well. Verstappen mode and
+  // Better Drivers off leave the choice alone, but it does nothing meanwhile.
+  bool fun_mode = false;
   double aggression = 0.5;
   bool native_catchup_disabled = true;
 };
+
+// Whether fun mode does anything with these settings. While it does, the plugin
+// keeps the game's own catch-up off, whatever the switch for it says. The choice
+// here stays as the player made it.
+[[nodiscard]] bool FunModeCounts(const LiveMenuConfig& config);
 
 enum class LiveMenuParseStatus {
   kMissing,
@@ -47,7 +55,7 @@ LiveMenuParseResult ParseLiveMenuStorage(std::string_view text,
 // slider steps and the staged experiment's precision.
 std::string SerializeLiveMenuStorage(const LiveMenuConfig& config);
 
-// Applies the five menu-owned controls over a full driver-policy config and
+// Applies the six menu-owned controls over a full driver-policy config and
 // catch-up bypass setting. All calibration values remain untouched. In
 // Verstappen mode the drivers have full skill whatever the difficulty says.
 void ApplyLiveMenuConfig(const LiveMenuConfig& overlay,

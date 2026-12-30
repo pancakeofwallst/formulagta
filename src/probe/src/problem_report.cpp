@@ -1,9 +1,11 @@
 #include "problem_report.hpp"
 
+#include "crash_log.hpp"
 #include "report_zip.hpp"
 
 #include <windows.h>
 
+#include <fstream>
 #include <system_error>
 #include <vector>
 
@@ -18,6 +20,30 @@ constexpr const char* kRecorded[] = {"track_recording.bin",
 constexpr const char* kBeside[] = {"live_controls.json", "race_ai.json",
                                    "track_guide.json", "car_grip.json"};
 constexpr char kStartLog[] = "probe.log";
+// Many times what crash_log.cpp writes. A damaged file can be of any size.
+constexpr std::size_t kLongestCrashLog = 256u * 1024u;
+
+std::string AboutCrash(const std::string& version, const std::string& stamp,
+                       bool recorded) {
+  return "Formula GTA " + version + ", packed after the game crashed (" + stamp +
+         " UTC)\r\n\r\n"
+         "In here:\r\n"
+         "  crash.log             what crashed, and where in which program "
+         "file;\r\n"
+         "                        the processor's registers; your version of "
+         "Windows;\r\n"
+         "                        the file names of other mods\r\n"
+         "  probe.log             how the mod started\r\n"
+         "  the .json files       your settings for the mod, and the grip it "
+         "measured per car\r\n" +
+         (recorded
+              ? "  the other files       the race that was being recorded\r\n"
+              : "") +
+         "\r\nNot in here: your name, accounts, save, folder names or the "
+         "game's memory.\r\n\r\n"
+         "Attach the whole zip to your report and please say what you were doing "
+         "when it\r\ncrashed, and whether it happens again.\r\n";
+}
 
 std::string About(const std::string& version, const std::string& stamp) {
   return "Formula GTA " + version + ", recorded for a problem report (" + stamp +
@@ -49,19 +75,31 @@ bool Prepare(const fs::path& data) {
   return fs::is_directory(RecordingFolder(data), error);
 }
 
-bool KeepUnfinished(const fs::path& data) {
+Unfinished KeepUnfinished(const fs::path& data) {
+  Unfinished left;
   const fs::path folder = RecordingFolder(data);
+  const fs::path log = data / crash::kFileName;
   std::error_code error;
-  if (!fs::is_directory(folder, error)) return false;
-  bool any = false;
-  for (const char* name : kRecorded) {
-    any = fs::exists(folder / name, error) || any;
+  // It is there while the game runs, and empty unless the game crashed.
+  const std::uintmax_t size = fs::file_size(log, error);
+  const bool crashed = !error && size != 0 && Prepare(data);
+  if (crashed) fs::rename(log, folder / crash::kFileName, error);
+  if (!fs::is_directory(folder, error)) return left;
+  // Also one that could not be packed at the last start.
+  if (std::ifstream file(folder / crash::kFileName, std::ios::binary); file) {
+    left.crash.resize(kLongestCrashLog);
+    file.read(left.crash.data(),
+              static_cast<std::streamsize>(left.crash.size()));
+    left.crash.resize(static_cast<std::size_t>(file.gcount()));
+    left.any = true;
   }
-  if (!any) return false;
-  if (!fs::exists(folder / kStartLog, error)) {
+  for (const char* name : kRecorded) {
+    left.any = fs::exists(folder / name, error) || left.any;
+  }
+  if (left.any && (crashed || !fs::exists(folder / kStartLog, error))) {
     fs::rename(data / kStartLog, folder / kStartLog, error);
   }
-  return true;
+  return left;
 }
 
 Result Pack(const fs::path& data, const std::string& version,
@@ -69,8 +107,18 @@ Result Pack(const fs::path& data, const std::string& version,
   Result result;
   const fs::path folder = RecordingFolder(data);
   std::error_code error;
+  const fs::path crash_log = folder / crash::kFileName;
+  const bool crashed = fs::exists(crash_log, error);
+  bool recorded = false;
+  for (const char* name : kRecorded) {
+    recorded = fs::exists(folder / name, error) || recorded;
+  }
   std::vector<ZipEntry> entries;
-  entries.push_back({"ABOUT THIS FILE.txt", {}, About(version, stamp)});
+  entries.push_back({"ABOUT THIS FILE.txt",
+                     {},
+                     crashed ? AboutCrash(version, stamp, recorded)
+                             : About(version, stamp)});
+  entries.push_back({"race_ai/crash.log", crash_log, {}});
   for (const char* name : kRecorded) {
     entries.push_back({std::string("race_ai/") + name, folder / name, {}});
   }
@@ -82,12 +130,14 @@ Result Pack(const fs::path& data, const std::string& version,
   for (const char* name : kBeside) {
     entries.push_back({std::string("race_ai/") + name, data / name, {}});
   }
-  result.name = "formula-gta-report-" + stamp + ".zip";
+  result.name = (crashed ? "formula-gta-crash-" : "formula-gta-report-") +
+                stamp + ".zip";
   if (!WriteZip(data / L"reports" / result.name, entries, &result.bytes)) {
     return result;
   }
   result.made = true;
   for (const char* name : kRecorded) fs::remove(folder / name, error);
+  fs::remove(crash_log, error);
   fs::remove(own_log, error);
   fs::remove(folder, error);  // only when nothing else is in it
   return result;

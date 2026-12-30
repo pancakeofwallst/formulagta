@@ -29,7 +29,8 @@ body:
   - type: textarea
     id: log
     attributes:
-      label: Recording
+      label: Crash file or recording
       description: >-
-        Press F12, switch on "Record for a problem report", race until it happens and switch it off again. Then drag the zip from
-        race_ai/reports in your mods folder in here. If F12 does not work, use race_ai/probe.log instead.
+        After a crash, drag the newest formula-gta-crash zip from race_ai/reports in your mods folder in here. For anything else,
+        press F12, switch on "Record for a problem report", race until it happens and switch it off again. Then drag the zip from
+        race_ai/reports in here. If F12 does not work, use race_ai/probe.log instead.

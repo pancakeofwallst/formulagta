@@ -31,6 +31,12 @@ Press F12 in the game. Arrow keys choose and change, R resets, F12 closes.
                         the difficulty, and their cars pull harder and run faster
                         on the straights, by just enough to come close to the best
                         the car could do. Needs catch-up disabled.
+  Fun mode              For close races: drivers ahead of you ease off until you
+                        catch them, by up to about 10% of a lap, and by up to 20%
+                        while they are far ahead, so that you can come back from a
+                        crash. Those behind keep the pace of the difficulty. Nobody
+                        gets extra speed or grip.
+                        Only where the mod drives your opponents.
   Difficulty            Very Easy, Easy, Medium (the start) or Hard. Hard is as fast
                         as the drivers get in honest cars. A lap takes about 2%
                         longer on Medium, 5% on Easy, 10% on Very Easy.
@@ -52,6 +58,11 @@ more careful around you.
 IF SOMETHING IS WRONG
 - F12 does nothing: check that race_ai.dll is in the mods folder of the launcher
   you started, and in VODKA under Mods that it is switched on.
+- The game crashed: start it again. The mod asks whether you want to report it,
+  and if you do, opens a filled-in form on GitHub in your browser and the folder
+  with the crash file, race_ai/reports. Drag the newest formula-gta-crash zip into
+  the form and submit it. After "Don't ask again", delete
+  race_ai/no_crash_question.flag to be asked again.
 - To report a problem in a race: press F12, switch on "Record for a problem
   report", race until it happens, and switch it off again. That puts one zip into
   the folder race_ai/reports. Attach it to your report at
@@ -65,11 +76,14 @@ Known limits are listed on the project's page.
 
 
 WHAT IT KEEPS
-The mod never goes online and sends nothing. In its folder race_ai it keeps your
-settings, the grip and pace it measured for cars, courses it learned, and
-probe.log, a short log of the last start. Races are recorded only while you have
-switched on "Record for a problem report": where the cars were and what their
-drivers did. Nothing of it holds your name, accounts, save or folder names.
+The mod never goes online and sends nothing. It only opens your browser when you
+choose to report a crash. In its folder race_ai it keeps your settings, the grip
+and pace it measured for cars, courses it learned, and probe.log, a short log of
+the last start. Races are recorded only while you have switched on "Record for a
+problem report": where the cars were and what their drivers did. After a crash it
+keeps what crashed and where in which program file, the processor's registers,
+your version of Windows and the file names of other mods. Nothing of it holds your
+name, accounts, save or folder names.
 
 
 Credits: worldsmith by worldsmithh, whose public work showed how to reach the

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "prepared_hook.hpp"
+
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -34,7 +36,10 @@ struct OriginalEntryState {
 // The detour preserves the complete Windows x64 volatile and nonvolatile
 // register state, runs an integer-only callback on the hooked thread, replays
 // the replaced prologue, and jumps back. The callback must be allocation-free.
-class InlineDetour final {
+// Where the site already begins with a jump, the game's own or that of another
+// mod that was there first, the detour goes in front of it and then leads where
+// the jump led, so both mods get their turn.
+class InlineDetour final : public PreparedHook {
  public:
   using Callback = void (*)(void* site, void* original_arg0,
                             void* original_arg1);
@@ -55,6 +60,19 @@ class InlineDetour final {
                std::size_t expected_size, std::size_t patch_size,
                Callback callback, FloatingCallback floating_callback,
                std::string* error);
+  // Install in three steps, so that the threads stand still for the middle one
+  // only. Prepare does everything beforehand, and nothing reaches the gateway yet.
+  bool Prepare(void* site, const std::uint8_t* expected,
+               std::size_t expected_size, std::size_t patch_size,
+               Callback callback, FloatingCallback floating_callback,
+               std::string* error);
+  // The same request once more, for a site that changed before Write.
+  bool PrepareAgain(std::string* error) override;
+  // Only while every other thread stands still. Asks for no memory.
+  bool Write(const char** problem) noexcept override;
+  // Once they run again, whether Write went well or not or was never reached.
+  bool Finish(bool written, const char* problem, std::string* error) override;
+  CodeRange Replaced() const noexcept override;
   bool Restore(std::string* error);
 
   bool installed() const noexcept {
@@ -69,6 +87,13 @@ class InlineDetour final {
   bool bypass_original() const noexcept {
     return bypass_original_.load(std::memory_order_acquire);
   }
+  // Installed in front of a jump that was already there.
+  bool before_a_jump() const noexcept { return before_a_jump_; }
+
+  // Whether these bytes, found at `site`, begin with a jump into code: what a
+  // function looks like after a mod has hooked it.
+  static bool IsJump(std::uint64_t site, const std::uint8_t* bytes,
+                     std::size_t size) noexcept;
 
  private:
   static bool __cdecl Gateway(void* self, void* original_arg0,
@@ -79,9 +104,14 @@ class InlineDetour final {
   void* gateway_ = nullptr;
   Callback callback_ = nullptr;
   FloatingCallback floating_callback_ = nullptr;
-  std::uint8_t expected_[32] = {};
-  std::size_t expected_size_ = 0;
+  // What Prepare was asked for. The bytes are the caller's and stay.
+  const std::uint8_t* asked_ = nullptr;
+  std::size_t asked_size_ = 0;
+  std::size_t asked_patch_size_ = 0;
+  std::uint8_t expected_[32] = {};  // What stood there, for Restore.
+  std::size_t found_size_ = 0;      // So much of it has to be there for Write.
   std::size_t patch_size_ = 0;
+  bool before_a_jump_ = false;
   std::atomic<bool> active_{false};
   std::atomic<bool> installed_{false};
   std::atomic<std::uint32_t> in_flight_{0};

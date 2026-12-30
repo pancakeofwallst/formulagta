@@ -30,11 +30,31 @@ Now, for Claude's summary of our release:
 <!-- ============ YOUR PART ENDS HERE ============ -->
 
 **[Download](https://github.com/pancakeofwallst/formulagta/releases/latest)** ·
-[Install](#install) · [Launchers](#launchers) · [Settings](#settings) · [Courses](#courses) · [Known limits](#known-limits) · [Report a problem](#something-wrong)
+[What's new](#whats-new) · [Install](#install) · [Launchers](#launchers) · [Settings](#settings) · [Courses](#courses) · [Known limits](#known-limits) · [Report a problem](#something-wrong)
 
 > [!NOTE]
-> This is a **release candidate** for 1.0, for game build **1.0.2.1**. It runs in [ten launchers](#launchers). It has been raced
+> This is a **release candidate** for 1.1.0, for game build **1.0.2.1**. It runs in [ten launchers](#launchers). It has been raced
 > a lot, but only on one PC so far. If it misbehaves on yours, please [say so](#something-wrong).
+
+## What's new
+
+**In 1.1.0-rc.1:**
+
+- **[Fun mode](#fun-mode)**, a new switch in the F12 window. Drivers ahead of you ease off until you catch them, and those far
+  ahead ease off most. The field stays closer together, and a crash no longer has to end your race. Nobody gets extra speed or
+  grip, and it stays off until you switch it on.
+- **Crash reports.** When the game crashes, the mod writes down what went wrong. At the next start it asks whether you want to
+  report it, and if you do, opens a filled-in form on GitHub and the folder with the file to attach. The mod itself still sends
+  nothing. [More about it](#something-wrong)
+- **Fewer crashes and freezes.** Closing the game no longer hangs because of the mod, an error inside the mod no longer takes the
+  game down, and a rare freeze at start-up has become far less likely. The [changelog](CHANGELOG.md) lists every fix.
+- **It says when it is off.** On a game build that the mod does not know it stays off, and the F12 window now says so.
+- **Room for other mods.** Formula GTA and VISE got in each other's way, because both hooked the same places in the game. Now they
+  should run together, whichever loads first. That was tested outside the game so far: if you use both, please
+  [say how it went](https://github.com/pancakeofwallst/formulagta/issues/3).
+
+To update, copy the new files over the old ones. Your settings and what the drivers have learned stay. All versions
+are in the [changelog](CHANGELOG.md).
 
 ## What it does
 
@@ -51,7 +71,8 @@ Formula GTA takes over your opponents in road races and drives their cars for th
 - **They learn.** Drivers find out how much grip each car really has. On a road course without a practised line, the mod learns
   the way while you race there, and its drivers take over once they know it.
 
-And then there is [Verstappen mode](#verstappen-mode), which cheats and says so.
+And then there is [Verstappen mode](#verstappen-mode), which cheats and says so, and [Fun mode](#fun-mode), where the drivers
+ahead of you wait.
 
 ## Install
 
@@ -112,6 +133,7 @@ and count at once, even in the middle of a race.
 | **Disable catch-up** | On: only driving decides the race. Off: the game's rubber banding is back. |
 | **Better Drivers** | On: the mod drives your opponents. Off: the game does, as if the mod's drivers were not there. |
 | **Verstappen mode** | See below. Needs catch-up to be disabled. |
+| **Fun mode** | Drivers ahead of you ease off until you catch them. [See below](#fun-mode). Off unless you switch it on. |
 | **Difficulty** | How quick your opponents are. See the next table. |
 | **Fine-tune** | Two sliders. *Pace* is the difficulty in small steps. *Aggression* is how closely they race you; it does not make them faster. |
 | **Record for a problem report** | Off unless you switch it on. See [Something wrong?](#something-wrong) |
@@ -130,6 +152,26 @@ They get slower the way a person would: they brake earlier and take corners more
 The drivers do all they can, whatever the difficulty, and their cars pull harder and run faster on the straights: just enough to
 come close to the best the car could do. In equal machinery, most people will either lose or have to cheat to win. Just
 imagine Max is using the flexi-wing before it got banned. Good luck!
+
+### Fun mode
+
+For close races rather than fair ones. It keeps the game's rubber banding off and does something milder instead:
+
+- **Drivers ahead of you ease off** until you catch them, one after the other. They brake earlier and corner more slowly, as on a
+  lower difficulty, by up to about 10% of a lap, and by half as much once you are right behind them. How much that comes to
+  differs from course to course.
+- **Drivers far ahead ease off twice as much.** From 5 seconds up the road it rises, up to about 20% of a lap from 8 seconds on,
+  so that the field closes up and you can come back from a crash. Once they are within reach they race as above. In races on the
+  Intermediate Loop it really cost them about 13% of a lap far ahead and about 6% closer to you.
+- **Drivers behind you** race at the difficulty you chose. They are never sped up to reach you.
+- **Drivers you pass** get back up to speed over about 25 seconds, so that you have a moment to get away.
+
+It cannot slow *you* down: if you are quicker than the difficulty, you still drive off, so choose one that is about as quick as
+you or a little quicker. It works where the mod drives your opponents, which leaves out dirt races, motorcycles and courses it is
+still learning; there it only keeps the rubber banding off. Verstappen mode comes first when both are on.
+
+What the mod learns stays clean: races in Fun mode never count against a course it learned. The amounts are the ten settings
+that begin with `fun` in `race_ai/track_guide.json`.
 
 ## Courses
 
@@ -160,12 +202,18 @@ These have a practised line:
 - On Medium the difference to Hard is small and does not show in every race.
 - The first wet race on a course is the most careful one, because the drivers learn each car's grip in the wet afresh.
 - A car that crashed far away from you and was put back on the track by the game sometimes crawls along until you come near.
+- Fun mode has been raced on one course so far, the Intermediate Loop. With the field closer together, cars may touch more often.
 - The extra speed in Verstappen mode was measured on the Gellhorn circuits. Elsewhere it is a careful estimate.
 
 ## Something wrong?
 
-[Open an issue](https://github.com/pancakeofwallst/formulagta/issues/new/choose) and say which launcher, which race and which car. A
-recording helps most:
+**If the game crashed,** start it again. The mod asks whether you want to report it. If you do, it opens a filled-in form on
+GitHub in your browser and the folder with the crash file: drag the file into the form, say what you were doing, and submit
+it. If nothing asks, the newest `formula-gta-crash` zip in `race_ai/reports` is the file to attach. Some crashes leave none,
+for example when Windows or another program closes the game.
+
+**For anything else,** [open an issue](https://github.com/pancakeofwallst/formulagta/issues/new/choose) and say which launcher,
+which race and which car. A recording helps most:
 
 1. Press **F12** and switch on **Record for a problem report**.
 2. Race until it happens, then switch it off again.
@@ -174,11 +222,15 @@ recording helps most:
 If the game closes while it records, the zip is made at the next start. If F12 does not work, attach `race_ai/probe.log` instead; it
 is written anew at each start, so copy it before you start the game again.
 
-**Your data:** the mod never goes online and sends nothing. It records races only while that switch is on: where the cars were and
-what their drivers did, with your settings for the mod. Your name, accounts, save and folder names are not in it.
+**Your data:** the mod never goes online and sends nothing. It only opens your browser when you choose to report a crash. It
+records races only while that switch is on: where the cars were and what their drivers did, with your settings for the mod.
+A crash file holds what crashed and where in which program file, what the processor was working with (its registers), your
+version of Windows, the file names of other mods beside this one, your settings for the mod and its start-up log, but no copy
+of the game's memory. Your name, accounts, save and folder names are in neither. What you submit on GitHub is public.
 
 | Problem | Try this |
 | --- | --- |
+| It should stop asking after crashes | Choose "Don't ask again". To be asked again, delete `no_crash_question.flag` in the folder `race_ai`. |
 | F12 does nothing | Check that `race_ai.dll` lies in the mods folder of the launcher you started, and that native mods are switched on. |
 | Opponents drive as they always did | Check that Better Drivers is on. On a new course they first have to learn the way, and dirt and motorcycle races stay with the game. |
 | Odd behaviour after an update | Close the game and delete `live_controls.json` and `car_grip.json` in the folder `race_ai`. Both are made again, with the settings back at their start. |
@@ -193,7 +245,11 @@ cmake --build build --config Release --parallel
 python tools/pack.py build/Release/race_ai.dll
 ```
 
-The zip for players ends up in `dist`. What changed in each version is in the [changelog](CHANGELOG.md).
+The zip for players ends up in `dist`, and beside it the `.pdb` that belongs to it. To see which function a place such as
+`race_ai.dll+0x1234` in a crash log is, put that version's `.pdb` beside its `race_ai.dll`, named `race_ai.pdb`, and run
+`llvm-symbolizer --obj=race_ai.dll --relative-address 0x1234`.
+
+What changed in each version is in the [changelog](CHANGELOG.md).
 
 ## Credits and licence
 

@@ -17,6 +17,11 @@ double LapLossForSkill(double skill) {
                               : 0.0;
 }
 
+double SkillWithLoss(double skill, double more_loss) {
+  if (!(more_loss > 0.0)) return skill;
+  return std::max(0.0, skill - more_loss / kMostLapLoss);
+}
+
 double CautionForLapLoss(double loss) {
   constexpr double kLoss[] = {0.0, 0.0184, 0.046, 0.086, 0.135, 0.191};
   constexpr double kCaution[] = {0.0, 0.2, 0.4, 0.6, 0.8, 1.0};
@@ -34,6 +39,10 @@ double CautionForLapLoss(double loss) {
 
 bool ExtraSpeedCounts(double skill, bool extra_speed) {
   return extra_speed && skill > 0.995;
+}
+
+bool FunModeCounts(const DriverPolicyConfig& config) {
+  return config.enabled && config.fun_mode && !config.extra_speed;
 }
 
 int DifficultyLevelFor(double skill) {

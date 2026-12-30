@@ -51,6 +51,7 @@ constexpr RowInfo kRows[kRowCount] = {
     {"Disable catch-up (rubber banding)", Kind::kSwitch, 60.0f},
     {"Better Drivers", Kind::kSwitch, 60.0f},
     {"Verstappen mode", Kind::kSwitch, 60.0f},
+    {"Fun mode", Kind::kSwitch, 60.0f},
     {"Difficulty", Kind::kLevels, 60.0f},
     {"Fine-tune", Kind::kFold, 50.0f},
     {"Pace", Kind::kSlider, 72.0f},
@@ -73,6 +74,7 @@ void SetSlider(int row, double value, core::LiveMenuConfig* state) {
 bool* SwitchOf(int row, core::LiveMenuConfig* state) {
   return row == kRowCatchup  ? &state->native_catchup_disabled
          : row == kRowPolicy ? &state->enabled
+         : row == kRowFun    ? &state->fun_mode
                              : &state->extra_speed;
 }
 
@@ -88,6 +90,10 @@ using RowText = std::array<std::string, kAboutLines>;
 
 RowText DescribeRow(int row, const core::LiveMenuConfig& state, bool recording) {
   if (!RowWorks(state, row)) {
+    if (row == kRowCatchup) {
+      return {"Fun mode is on, and it keeps the game's own catch-up off.",
+              "Your own choice is back when you switch the mode off."};
+    }
     if (!state.enabled) {
       return {"Turn Better Drivers on first.", "Until then the game drives your opponents, as without the mod."};
     }
@@ -109,6 +115,11 @@ RowText DescribeRow(int row, const core::LiveMenuConfig& state, bool recording) 
           "machinery, most people will either lose or have to cheat to win. Right now it",
           "cheats slightly to get 3% more top speed and 15% more acceleration on the straights,",
           "but just imagine Max is using the flexi-wing before it got banned. Good luck!"};
+    case kRowFun:
+      return {"For close races. Drivers ahead of you wait: they brake earlier and corner slower",
+              "until you catch them. Those behind race as the difficulty says, and nobody gets",
+              "extra speed or grip. Drivers you pass get back up to speed bit by bit.",
+              "It works best with opponents about as fast as you."};
     case kRowDifficulty:
     case kRowPace:
       if (loss < 0.005) {
@@ -159,6 +170,32 @@ std::string AggressionText(const core::LiveMenuConfig& state) {
   return text;
 }
 
+// The panel itself and what stands at the top of it.
+void DrawPanel(float height, const char* version, Canvas* canvas) {
+  canvas->Rect(0.0f, 0.0f, kPanelW, height, kPanelBg);
+  canvas->Rect(0.0f, 0.0f, kPanelW, kHeaderH, kHeaderBg);
+  canvas->Rect(0.0f, kHeaderH - 2.0f, kPanelW, 2.0f, kAccent);
+  canvas->Rect(0.0f, 0.0f, kPanelW, 1.5f, kBorder);
+  canvas->Rect(0.0f, height - 1.5f, kPanelW, 1.5f, kBorder);
+  canvas->Rect(0.0f, 0.0f, 1.5f, height, kBorder);
+  canvas->Rect(kPanelW - 1.5f, 0.0f, 1.5f, height, kBorder);
+  canvas->Text("FORMULA GTA", kLeft, 14.0f, 32.0f, kText, 0, true);
+  char corner[48];
+  std::snprintf(corner, sizeof(corner), "v%s", version);
+  canvas->Text(corner, kRight, 14.0f, 17.0f, kMuted, 2, false);
+  // Its notice asks for this where the player sees it.
+  canvas->Text("worldsmith by worldsmithh", kRight, 38.0f, 14.0f, kMuted, 2,
+               false);
+}
+
+constexpr char kOffText[] =
+    "Formula GTA is off: it does not recognise this game (made for build 1.0.2.1).";
+
+constexpr const char* kCrashChoices[kCrashChoiceCount] = {
+    "Report it on GitHub", "Not now", "Don't ask again"};
+constexpr float kCrashFirst = 318.0f;
+constexpr float kCrashRowH = 50.0f;
+
 // The small arrow of the fold: right when closed, down when open.
 void DrawArrow(float x, float y, bool open, std::uint32_t colour,
                Canvas* canvas) {
@@ -176,8 +213,9 @@ void DrawArrow(float x, float y, bool open, std::uint32_t colour,
 }  // namespace
 
 bool RowWorks(const core::LiveMenuConfig& state, int row) {
+  if (row == kRowCatchup) return !core::FunModeCounts(state);
   if (row == kRowVerstappen || row == kRowAggression) return state.enabled;
-  if (row == kRowDifficulty || row == kRowPace) {
+  if (row == kRowDifficulty || row == kRowPace || row == kRowFun) {
     return state.enabled && !state.extra_speed;
   }
   return true;
@@ -289,21 +327,10 @@ core::LiveMenuConfig Click(Screen* screen, float x, float y, bool drag,
 void Draw(const Screen& screen, const char* version, Canvas* canvas) {
   const core::LiveMenuConfig& state = screen.state;
   const float height = PanelHeight(screen);
-  canvas->Rect(0.0f, 0.0f, kPanelW, height, kPanelBg);
-  canvas->Rect(0.0f, 0.0f, kPanelW, kHeaderH, kHeaderBg);
-  canvas->Rect(0.0f, kHeaderH - 2.0f, kPanelW, 2.0f, kAccent);
-  canvas->Rect(0.0f, 0.0f, kPanelW, 1.5f, kBorder);
-  canvas->Rect(0.0f, height - 1.5f, kPanelW, 1.5f, kBorder);
-  canvas->Rect(0.0f, 0.0f, 1.5f, height, kBorder);
-  canvas->Rect(kPanelW - 1.5f, 0.0f, 1.5f, height, kBorder);
-  canvas->Text("FORMULA GTA", kLeft, 14.0f, 32.0f, kText, 0, true);
-  char corner[48];
-  std::snprintf(corner, sizeof(corner), "v%s", version);
-  canvas->Text(corner, kRight, 14.0f, 17.0f, kMuted, 2, false);
-  // Its notice asks for this where the player sees it.
-  canvas->Text("worldsmith by worldsmithh", kRight, 38.0f, 14.0f, kMuted, 2,
-               false);
-  if (!screen.course.empty()) {
+  DrawPanel(height, version, canvas);
+  if (screen.off) {
+    canvas->Text(kOffText, kLeft, 82.0f, 17.0f, kBad, 0, false);
+  } else if (!screen.course.empty()) {
     canvas->Text(screen.course.c_str(), kLeft, 82.0f, 17.0f, kAccent, 0, false);
   }
 
@@ -339,7 +366,8 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
     switch (kind) {
       case Kind::kSwitch: {
         core::LiveMenuConfig copy = state;
-        const bool on = *SwitchOf(row, &copy);
+        const bool on = *SwitchOf(row, &copy) ||
+                        (row == kRowCatchup && core::FunModeCounts(state));
         const std::uint32_t colour = !works ? kDead
                                      : !on  ? kOff
                                      : row == kRowVerstappen ? kAccent
@@ -420,7 +448,10 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
     const auto at = static_cast<std::size_t>(line);
     canvas->Text(about[at].c_str(), kLeft,
                  bottom + 25.0f * static_cast<float>(line), 18.0f,
-                 line == 0 || screen.selected == kRowVerstappen ? kText : kMuted,
+                 line == 0 || screen.selected == kRowVerstappen ||
+                         screen.selected == kRowFun
+                     ? kText
+                     : kMuted,
                  0, false);
   }
   const float foot = height - kFootH;
@@ -436,6 +467,61 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
   } else {
     canvas->Text(screen.status.c_str(), kLeft, foot + 40.0f, 17.0f,
                  screen.status_is_error ? kBad : kAccent, 0, false);
+  }
+}
+
+float CrashPanelHeight() {
+  return kCrashFirst + kCrashRowH * kCrashChoiceCount + 14.0f + kFootH;
+}
+
+int CrashChoiceAt(float x, float y) {
+  if (x < 14.0f || x > kPanelW - 14.0f || y < kCrashFirst) return -1;
+  const int choice = static_cast<int>((y - kCrashFirst) / kCrashRowH);
+  return choice < kCrashChoiceCount ? choice : -1;
+}
+
+void DrawCrash(const CrashScreen& screen, const char* version, Canvas* canvas) {
+  const float height = CrashPanelHeight();
+  DrawPanel(height, version, canvas);
+  canvas->Text("The game crashed last time", kLeft, 88.0f, 26.0f, kText, 0,
+               true);
+  canvas->Text(screen.what.c_str(), kLeft, 128.0f, 17.0f, kMuted, 0, false);
+  canvas->Text(("in " + screen.where).c_str(), kLeft, 150.0f, 17.0f, kMuted, 0,
+               false);
+  canvas->Text(screen.ours
+                   ? "The mod was involved, so a report would help us fix it."
+                   : "It was not in the mod's own code, but the mod may still be the cause.",
+               kLeft, 184.0f, 18.0f, screen.ours ? kAccent : kText, 0, false);
+  const char* const lines[] = {
+      "Reporting opens a form on GitHub in your browser, already filled in, and the",
+      "folder with the crash file. Drag that file into the form and submit it there.",
+      "You need a GitHub account, and anyone can read what you submit.",
+      "The mod itself sends nothing."};
+  float y = 214.0f;
+  for (const char* const line : lines) {
+    canvas->Text(line, kLeft, y, 17.0f, kMuted, 0, false);
+    y += 23.0f;
+  }
+  for (int choice = 0; choice < kCrashChoiceCount; ++choice) {
+    const float top = kCrashFirst + kCrashRowH * static_cast<float>(choice);
+    if (choice == screen.selected) {
+      canvas->Rect(14.0f, top + 2.0f, kPanelW - 28.0f, kCrashRowH - 4.0f,
+                   kSelected);
+    }
+    canvas->Text(kCrashChoices[choice], kLeft, top + 8.0f, 24.0f, kText, 0,
+                 false);
+  }
+  const float foot = height - kFootH;
+  canvas->Rect(kLeft, foot, kRight - kLeft, 1.0f, kBorder);
+  canvas->Text("Arrow keys or mouse      Enter  Choose      Esc  Not now", kLeft,
+               foot + 10.0f, 16.0f, kMuted, 0, false);
+  const std::string file =
+      screen.file.empty() ? "" : "Saved in race_ai\\reports: " + screen.file;
+  canvas->Text(screen.status.empty() ? file.c_str() : screen.status.c_str(),
+               kLeft, foot + (screen.off ? 32.0f : 40.0f), 17.0f,
+               screen.status_is_error ? kBad : kAccent, 0, false);
+  if (screen.off) {
+    canvas->Text(kOffText, kLeft, foot + 54.0f, 17.0f, kBad, 0, false);
   }
 }
 

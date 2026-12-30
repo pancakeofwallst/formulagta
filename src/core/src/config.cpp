@@ -574,6 +574,7 @@ std::optional<DriverSettings> DriverSettingsFromJson(const JsonValue& config) {
   number(section, "skill", 1.0, &policy.skill);
   flag(section, "verstappen", &policy.extra_speed);
   if (policy.extra_speed) policy.skill = 1.0;
+  flag(section, "funMode", &policy.fun_mode);
   number(section, "aggression", 1.0, &policy.aggression);
   number(section, "cornerMinEntrySpeedMps", 80.0,
          &policy.corner_min_entry_speed_mps);

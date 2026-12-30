@@ -66,8 +66,7 @@ bool ReadPeEvidence(const std::uint8_t* header, std::size_t header_size,
 }
 
 bool IsExpectedBuild(const PeEvidence& evidence) {
-  return evidence.image_size == BuildIdentity::kImageSize &&
-         evidence.has_code_view && evidence.code_view_age == BuildIdentity::kCodeViewAge &&
+  return evidence.has_code_view && evidence.code_view_age == BuildIdentity::kCodeViewAge &&
          std::memcmp(evidence.code_view_guid, BuildIdentity::kCodeViewGuid, 16) == 0;
 }
 

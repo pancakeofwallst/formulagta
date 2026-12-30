@@ -25,6 +25,10 @@ bool UnitNumber(const JsonValue& value, double* out) {
 
 }  // namespace
 
+bool FunModeCounts(const LiveMenuConfig& config) {
+  return config.enabled && config.fun_mode && !config.extra_speed;
+}
+
 LiveMenuParseResult ParseLiveMenuStorage(std::string_view text,
                                          std::string_view key) {
   const JsonParseResult parsed = ParseJson(text);
@@ -66,6 +70,10 @@ LiveMenuParseResult ParseLiveMenuStorage(std::string_view text,
     if (!extra->IsBool()) return Invalid("verstappen must be a boolean");
     result.config.extra_speed = extra->AsBool();
   }
+  if (const JsonValue* fun = entry->Find("funMode"); fun != nullptr) {
+    if (!fun->IsBool()) return Invalid("funMode must be a boolean");
+    result.config.fun_mode = fun->AsBool();
+  }
   result.status = LiveMenuParseStatus::kOk;
   result.config.enabled = enabled->AsBool();
   result.config.native_catchup_disabled = catchup->AsBool();
@@ -77,10 +85,11 @@ std::string SerializeLiveMenuStorage(const LiveMenuConfig& config) {
   std::snprintf(
       text, sizeof(text),
       "{\"live_controls\":{\"enabled\":%s,\"skill\":%.2f,"
-      "\"verstappen\":%s,"
+      "\"verstappen\":%s,\"funMode\":%s,"
       "\"aggression\":%.2f,\"nativeCatchUpDisabled\":%s}}\n",
       config.enabled ? "true" : "false", config.skill,
-      config.extra_speed ? "true" : "false", config.aggression,
+      config.extra_speed ? "true" : "false",
+      config.fun_mode ? "true" : "false", config.aggression,
       config.native_catchup_disabled ? "true" : "false");
   return text;
 }
@@ -92,6 +101,7 @@ void ApplyLiveMenuConfig(const LiveMenuConfig& overlay,
     policy->enabled = overlay.enabled;
     policy->skill = overlay.extra_speed ? 1.0 : overlay.skill;
     policy->extra_speed = overlay.extra_speed;
+    policy->fun_mode = overlay.fun_mode;
     policy->aggression = overlay.aggression;
   }
   if (native_catchup_disabled != nullptr) {

@@ -43,5 +43,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # Never marked as a pre-release: AmericasLauncher skips those.
         run: >
-          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.sha256 --repo "$GITHUB_REPOSITORY"
+          gh release create "$GITHUB_REF_NAME" dist/*.zip dist/*.sha256 dist/*.pdb --repo "$GITHUB_REPOSITORY"
           --draft --verify-tag --title "Formula GTA ${GITHUB_REF_NAME#v}" --notes-file dist/notes.md

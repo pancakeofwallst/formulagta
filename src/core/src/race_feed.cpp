@@ -74,10 +74,12 @@ void RaceFeedReader::Apply(const FeedEvent& event) {
       }
       break;
     case FeedKind::kSettings:
-      // Cars with extra speed (y) say nothing about how fast we are.
+      // Cars with extra speed (y) say nothing about how fast we are, and nor do
+      // drivers who wait for the player: three such races would hand a learned
+      // course back to the game.
       director_->SetConditions(
           (event.detail & kFeedControllerOn) != 0 && event.x >= kFullSkill &&
-              !(event.y > 0.0f),
+              !(event.y > 0.0f) && (event.detail & kFeedFunMode) == 0,
           (event.detail & kFeedCatchUpOff) != 0);
       break;
     case FeedKind::kWeather:

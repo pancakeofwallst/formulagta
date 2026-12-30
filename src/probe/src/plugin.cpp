@@ -2,6 +2,7 @@
 #include "ingame_menu.hpp"
 #include "interpreter_tap.hpp"
 #include "hook_sites.hpp"
+#include "crash_log.hpp"
 #include "problem_report.hpp"
 
 #include "race_ai/probe/build_identity.hpp"
@@ -11,6 +12,7 @@
 #include "race_ai/core/car_grip.hpp"
 #include "race_ai/core/config.hpp"
 #include "race_ai/core/driver_policy.hpp"
+#include "race_ai/core/fun_mode.hpp"
 #include "race_ai/core/gearbox.hpp"
 #include "race_ai/core/gellhorn_track.hpp"
 #include "race_ai/core/live_menu.hpp"
@@ -32,13 +34,13 @@
 #include <cstdlib>
 #include <cmath>
 #include <cstring>
+#include <cwchar>
 #include <deque>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
-#include <sstream>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -82,6 +84,21 @@ namespace hook_sites = race_ai::probe::hook_sites;
 
 constexpr std::uint64_t kVehicleFieldSamplePeriodTicks = 379200000ull;
 constexpr std::uint64_t kVehicleFieldTscHz = 3792000000ull;
+
+// Holds one of the locks below, and lets go of it when something throws too:
+// the game's threads wait for them, and would for ever.
+class SpinHold final {
+ public:
+  explicit SpinHold(std::atomic_flag& flag) noexcept : flag_(flag) {
+    while (flag_.test_and_set(std::memory_order_acquire)) _mm_pause();
+  }
+  ~SpinHold() { flag_.clear(std::memory_order_release); }
+  SpinHold(const SpinHold&) = delete;
+  SpinHold& operator=(const SpinHold&) = delete;
+
+ private:
+  std::atomic_flag& flag_;
+};
 
 class DriverSkillRuntime final {
  public:
@@ -158,6 +175,9 @@ class DriverSkillRuntime final {
 
   bool enabled() const noexcept {
     return enabled_.load(std::memory_order_acquire);
+  }
+  void SwitchOff() noexcept {
+    enabled_.store(false, std::memory_order_release);
   }
 
   race_ai::core::DriverPolicyDecision Evaluate(
@@ -416,6 +436,9 @@ struct TrackGuideDecision {
   bool full_speed_control = false;
   // The human player's car was within 50 m and counted as traffic.
   bool player_near = false;
+  // Fun mode: how far ahead of the player he is, and the lap time he gives away.
+  double fun_gap_sec = 0.0;
+  double fun_loss = 0.0;
   std::uint8_t variant = 0;
   race_ai::core::PlannedPathPoint point_a;
   race_ai::core::PlannedPathPoint point_b;
@@ -494,6 +517,8 @@ struct TrackGuideSnapshot {
   double object_lane_m = 0.0;
   double object_along_mps = 0.0;
   double object_shift_m = 0.0;
+  double fun_gap_sec = 0.0;
+  double fun_loss = 0.0;
   std::uint8_t flags = 0;
   std::uint8_t mistake = 0;
   std::uint8_t variant = 0;
@@ -516,6 +541,9 @@ class TrackGuideRuntime final {
   // how long a car has to stay on the player's to be it at any other time.
   static constexpr double kHandOverSec = 3.0;
   static constexpr double kOnPlayerSec = 1.0;
+  // Fun mode leaves the field alone for this long after the formation: it is
+  // still in one place, and everybody is fighting for the first corner.
+  static constexpr double kFunFromSec = 10.0;
   // Another car's slowing is read from its already smoothed speed.
   static constexpr double kSlowingFilterSec = 0.3;
 
@@ -523,7 +551,7 @@ class TrackGuideRuntime final {
                  const race_ai::core::DriverPolicyConfig& policy,
                  std::uint32_t race_seed,
                  const std::vector<TrackGuideVariantConfig>& variants) {
-    while (lock_.test_and_set(std::memory_order_acquire)) _mm_pause();
+    const SpinHold hold(lock_);
     SetPathLocked(path);
     policy_ = policy;
     variants_ = NormalizeVariants(variants);
@@ -547,7 +575,6 @@ class TrackGuideRuntime final {
     mistakes_ = 0;
     enabled_.store(ok && policy_.enabled && path_ != nullptr,
                    std::memory_order_release);
-    lock_.clear(std::memory_order_release);
     return ok;
   }
 
@@ -560,11 +587,12 @@ class TrackGuideRuntime final {
                    const race_ai::core::PlannedPath* trial = nullptr,
                    const std::vector<const race_ai::core::PlannedPath*>& plans =
                        {}) {
-    while (lock_.test_and_set(std::memory_order_acquire)) _mm_pause();
+    const SpinHold hold(lock_);
     if (new_race) {
       const double now_sec = static_cast<double>(GetTickCount64()) * 0.001;
       mixed_grid_.NewRace(now_sec);
       trial_grid_.NewRace(now_sec);
+      fun_mode_.NewRace();
       first_plan_ = static_cast<std::size_t>(now_sec);
     }
     if (path != nullptr) {
@@ -592,14 +620,13 @@ class TrackGuideRuntime final {
       }
     }
     allowed_ = allowed;
-    lock_.clear(std::memory_order_release);
     return reference;
   }
 
   bool UpdateConfig(const race_ai::core::DriverPolicyConfig& policy,
                     std::uint32_t race_seed,
                     const std::vector<TrackGuideVariantConfig>& variants) {
-    while (lock_.test_and_set(std::memory_order_acquire)) _mm_pause();
+    const SpinHold hold(lock_);
     bool ok = true;
     bool fresh_slots = false;
     if (policy.enabled && path_ != nullptr && !slots_) {
@@ -608,7 +635,7 @@ class TrackGuideRuntime final {
     }
     if (policy.enabled && path_ == nullptr) ok = false;
     if (policy.enabled && slots_ == nullptr) ok = false;
-    const std::vector<TrackGuideVariantConfig> next_variants =
+    std::vector<TrackGuideVariantConfig> next_variants =
         NormalizeVariants(variants);
     const race_ai::core::TrackGuideConfig next_config =
         GuideConfig(policy, next_variants.front().config);
@@ -636,7 +663,8 @@ class TrackGuideRuntime final {
     }
     if (ok) {
       policy_ = policy;
-      variants_ = next_variants;
+      // Moved, because a copy that fails can leave none, and there must be one.
+      variants_ = std::move(next_variants);
       tuning_ = variants_.front().config;
       guide_config_ = next_config;
       race_seed_ = race_seed;
@@ -644,12 +672,15 @@ class TrackGuideRuntime final {
     dropped_ = 0;
     enabled_.store(ok && policy_.enabled && path_ != nullptr,
                    std::memory_order_release);
-    lock_.clear(std::memory_order_release);
     return ok;
   }
 
   [[nodiscard]] bool enabled() const noexcept {
     return enabled_.load(std::memory_order_acquire);
+  }
+
+  void SwitchOff() noexcept {
+    enabled_.store(false, std::memory_order_release);
   }
 
   // Our drivers race on the present course. Otherwise all of it is the game's.
@@ -871,7 +902,6 @@ class TrackGuideRuntime final {
       found->line = line;
       input.dt_sec = 0.0;
     }
-    input.skill = policy_.skill;
     input.aggression = policy_.aggression;
     input.has_native_targets = has_native_targets;
     input.native_a_x = native_a_x;
@@ -938,7 +968,35 @@ class TrackGuideRuntime final {
       gap -= length * std::round(gap / length);
       player_near = std::abs(gap) < 50.0;
       ++traffic_count;
+      fun_mode_.SeePlayer(player_s_, static_cast<double>(qpc) / tsc_hz);
     }
+    double fun_loss = 0.0;
+    if (!players_car && found->last_active) {
+      const race_ai::core::TrackGuideConfig& tuning =
+          variants_[found->variant % variants_.size()].config;
+      race_ai::core::FunModeOptions options;
+      options.most_loss = tuning.fun_most_loss;
+      options.spacing_sec = tuning.fun_spacing_sec;
+      options.yield_sec = tuning.fun_yield_sec;
+      options.close_share = tuning.fun_close_share;
+      options.close_sec = tuning.fun_close_sec;
+      options.full_from_sec = tuning.fun_full_from_sec;
+      options.release_sec = tuning.fun_release_sec;
+      options.far_loss = tuning.fun_far_loss;
+      options.far_from_sec = tuning.fun_far_from_sec;
+      options.far_full_sec = tuning.fun_far_full_sec;
+      // Only where skill is the pace and nothing else; anywhere else a driver
+      // who waits would also handle his car worse.
+      fun_loss = fun_mode_.See(
+          canonical_vehicle != 0 ? canonical_vehicle : target,
+          found->last_decision.s, static_cast<double>(qpc) / tsc_hz,
+          found->formation_elapsed_sec < formation_sec_ + kFunFromSec,
+          !game_driven && tuning.skill_is_pace &&
+              race_ai::core::FunModeCounts(policy_),
+          options);
+    }
+    input.skill = race_ai::core::SkillWithLoss(policy_.skill, fun_loss);
+    input.holding_back = fun_loss > 0.0;
     input.traffic = traffic.data();
     input.traffic_count = traffic_count;
     std::array<race_ai::core::RoadObject, 256> objects;
@@ -1043,6 +1101,9 @@ class TrackGuideRuntime final {
     }
     decision->full_speed_control = output.full_speed_control;
     decision->player_near = player_near;
+    decision->fun_loss = fun_loss;
+    decision->fun_gap_sec = fun_mode_.GapSec(
+        canonical_vehicle != 0 ? canonical_vehicle : target);
     decision->variant = found->variant;
     decision->point_a = output.point_a;
     decision->point_b = output.point_b;
@@ -1231,21 +1292,19 @@ class TrackGuideRuntime final {
   };
 
   bool LoadGrip(const std::string& text) {
-    while (lock_.test_and_set(std::memory_order_acquire)) _mm_pause();
+    const SpinHold hold(lock_);
     // Keeps the catalog and course references; replaces only what was learned.
     race_ai::core::CarGripBook book = grip_book_;
     const bool ok = book.FromJson(text);
     if (ok) grip_book_ = std::move(book);
-    lock_.clear(std::memory_order_release);
     return ok;
   }
 
   // Returns how many models the catalog knows, or -1 if the text is not one.
   int LoadCatalog(const std::string& text) {
-    while (lock_.test_and_set(std::memory_order_acquire)) _mm_pause();
+    const SpinHold hold(lock_);
     const bool ok = grip_book_.CatalogFromJson(text);
     const int size = ok ? static_cast<int>(grip_book_.catalog_size()) : -1;
-    lock_.clear(std::memory_order_release);
     return size;
   }
 
@@ -1257,22 +1316,20 @@ class TrackGuideRuntime final {
 
   // The median catalog grip of these models, or zero when none is known.
   double FieldGrip(const std::vector<std::uint32_t>& models) {
-    while (lock_.test_and_set(std::memory_order_acquire)) _mm_pause();
+    const SpinHold hold(lock_);
     const double grip = grip_book_.MedianCatalogGrip(models);
-    lock_.clear(std::memory_order_release);
     return grip;
   }
 
   // Copies the learned grip if it changed since `revision`.
   bool GripChanged(std::uint64_t* revision,
                    std::vector<race_ai::core::CarGripBook::Entry>* entries) {
-    while (lock_.test_and_set(std::memory_order_acquire)) _mm_pause();
+    const SpinHold hold(lock_);
     const bool changed = grip_book_.revision() != *revision;
     if (changed) {
       *revision = grip_book_.revision();
       *entries = grip_book_.entries();
     }
-    lock_.clear(std::memory_order_release);
     return changed;
   }
 
@@ -1315,6 +1372,8 @@ class TrackGuideRuntime final {
         snapshot.object_lane_m = slot.last_decision.object_lane_m;
         snapshot.object_along_mps = slot.last_decision.object_along_mps;
         snapshot.object_shift_m = slot.last_decision.object_shift_m;
+        snapshot.fun_gap_sec = slot.last_decision.fun_gap_sec;
+        snapshot.fun_loss = slot.last_decision.fun_loss;
         snapshot.point_a_x = slot.last_decision.point_a.x;
         snapshot.point_a_y = slot.last_decision.point_a.y;
         snapshot.point_b_x = slot.last_decision.point_b.x;
@@ -1345,11 +1404,12 @@ class TrackGuideRuntime final {
   [[nodiscard]] std::uint64_t mistakes() const noexcept { return mistakes_; }
 
  private:
-  void SetPathLocked(const race_ai::core::PlannedPath* path) noexcept {
+  void SetPathLocked(const race_ai::core::PlannedPath* path) {
     // Cars this far from every part of the course are somewhere else.
     constexpr double kMarginM = 300.0;
     path_ = path;
     road_users_.SetPath(path);
+    fun_mode_.SetCourse(path);
     player_on_track_ = false;
     minimum_x_ = minimum_y_ = 1.0e12;
     maximum_x_ = maximum_y_ = -1.0e12;
@@ -1512,6 +1572,7 @@ class TrackGuideRuntime final {
   race_ai::core::CarGripBook grip_book_;
   std::atomic<double> road_wetness_{0.0};
   race_ai::core::RoadUsers road_users_;
+  race_ai::core::FunMode fun_mode_;
   Sight sight_;
   double last_look_sec_ = 0.0;
   // The vehicle the player was last seen in.
@@ -1655,6 +1716,9 @@ class ModeAControllerRuntime final {
 
   [[nodiscard]] bool enabled() const noexcept {
     return enabled_.load(std::memory_order_acquire);
+  }
+  void SwitchOff() noexcept {
+    enabled_.store(false, std::memory_order_release);
   }
 
   // Returns true while this car is the game's: still being launched by it, or
@@ -2674,14 +2738,22 @@ class ModeARing final {
   std::uint64_t dropped_ = 0;
 };
 
+// The script interpreter. Several mods hook its first bytes and insist on
+// finding them as the game has them, so they stay as they are.
 constexpr std::uint64_t kScriptTickRva = 0x03DE2550u;
 constexpr std::uint8_t kScriptTickPrologue[19] = {
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57,
     0x55, 0x53, 0x48, 0x81, 0xec, 0xd8, 0x04, 0x00, 0x00};
-constexpr std::uint64_t kNativeCallRva = 0x03DE7503u;
+// The game's only way into it is this jump, which our hook takes instead.
+constexpr std::uint64_t kScriptTickJumpRva = 0x03DE2540u;
+constexpr std::uint8_t kScriptTickJump[5] = {0xe9, 0x0b, 0x00, 0x00, 0x00};
+// Right behind the place where the interpreter calls functions of the game for a
+// script. The call itself, the 14 bytes before this, is another place that other
+// mods hook and want to find untouched.
+constexpr std::uint64_t kNativeCallRva = 0x03DE7511u;
 constexpr std::uint8_t kNativeCallSequence[14] = {
-    0x48, 0x8d, 0x8c, 0x24, 0xa8, 0x00, 0x00, 0x00,
-    0xc5, 0xf8, 0x77, 0x41, 0xff, 0xd7};
+    0x8b, 0x05, 0x15, 0x16, 0x02, 0x03, 0x49, 0x8b,
+    0x44, 0xc5, 0x00, 0x80, 0xb8, 0x08};
 constexpr std::uint64_t kConfigConsumerRva = 0x01751B20u;
 constexpr std::uint8_t kConfigConsumerPrologue[8] = {
     0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54};
@@ -2914,6 +2986,23 @@ void SetLive(std::uint64_t address, float value) noexcept {
   }
 }
 
+// The same, but only while it still holds `from`: the look and the write are one
+// step, so a number somebody else put there in the meantime stays.
+bool SwapLive(std::uint64_t address, float from, float to) noexcept {
+  if (address < 0x10000ull || address >= 0x00007fffffff0000ull) return false;
+  long from_bits = 0;
+  long to_bits = 0;
+  static_assert(sizeof(long) == sizeof(float));
+  std::memcpy(&from_bits, &from, sizeof(from));
+  std::memcpy(&to_bits, &to, sizeof(to));
+  __try {
+    return _InterlockedCompareExchange(reinterpret_cast<volatile long*>(address),
+                                       to_bits, from_bits) == from_bits;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return false;
+  }
+}
+
 // One part of a car: which column of the game's table names it, and where in the
 // list of stores its own is.
 struct CarPart {
@@ -3078,7 +3167,7 @@ class SpeedHelp final {
   std::atomic<float> standard{0.0f};
   std::atomic<float> scale{1.0f};
 
-  void NewRace(double now_sec) noexcept {
+  void NewRace(double now_sec) {
     Lock lock(lock_);
     sides_.NewRace(now_sec);
   }
@@ -3171,7 +3260,11 @@ class SpeedHelp final {
         now[0] != 0.0f || (now[1] != 0.0f && now[1] != slot->given)) {
       return 0.0f;
     }
-    if (now[1] != percent) SetLive(part + kCatchUpSpeedPercent, percent);
+    // The worker thread gets here too, while the game may hand the car's memory on.
+    if (now[1] != percent &&
+        !SwapLive(part + kCatchUpSpeedPercent, now[1], percent)) {
+      return 0.0f;
+    }
     slot->given = percent;
     return percent;
   }
@@ -3212,7 +3305,7 @@ class GearWatch final {
   std::atomic<bool> holds_half{false};
   std::atomic<bool> record{false};
 
-  void NewRace(double now_sec) noexcept {
+  void NewRace(double now_sec) {
     Lock lock(lock_);
     sides_.NewRace(now_sec);
   }
@@ -3225,7 +3318,11 @@ class GearWatch final {
     if ((!calling && !recording) || visit.vehicle == 0) return;
     const std::uint64_t part = FindCarPart(visit.vehicle, kEnginePart);
     std::uint8_t bytes[race_ai::core::kGearboxBytes] = {};
-    if (part == 0 || !CopyLive(part + 0x10, bytes, sizeof(bytes))) return;
+    std::uint32_t entity = 0;
+    if (part == 0 || !CopyLive(part + 0x10, bytes, sizeof(bytes)) ||
+        !CopyLive(visit.vehicle + 0x9c, &entity, sizeof(entity))) {
+      return;
+    }
     const race_ai::core::GearboxReading box = race_ai::core::ReadGearbox(bytes);
     const bool known = box.known && box.owner == visit.vehicle;
     float ratios[2] = {};
@@ -3235,7 +3332,7 @@ class GearWatch final {
                box.gear + 1 < box.count ? sizeof(ratios) : sizeof(ratios[0]));
     }
     Lock lock(lock_);
-    Slot& slot = Find(visit.vehicle, qpc);
+    Slot& slot = Find(visit.vehicle, entity);
     const double dt = slot.qpc == 0 || qpc < slot.qpc
                           ? 0.0
                           : static_cast<double>(qpc - slot.qpc) / tsc_hz;
@@ -3266,7 +3363,13 @@ class GearWatch final {
                            static_cast<double>(qpc) / tsc_hz));
     race_ai::core::GearLimits limits{box.lowest, box.highest};
     if (known) {
-      if (!slot.held) slot.own = limits;
+      // A limit that is not the one we left there is the game's own.
+      if (!slot.held || box.lowest != slot.put.lowest) {
+        slot.own.lowest = box.lowest;
+      }
+      if (!slot.held || box.highest != slot.put.highest) {
+        slot.own.highest = box.highest;
+      }
       const race_ai::core::GearLimits wanted =
           input.holds ? race_ai::core::GearHold::Limits(input, slot.own)
                       : slot.own;
@@ -3281,6 +3384,7 @@ class GearWatch final {
       const bool held = !(wanted == slot.own);
       if (held && !slot.held) ++held_;
       slot.held = held;
+      slot.put = wanted;
       limits = wanted;
     }
     bool called = slot.caller.Observe(input) && his_turn;
@@ -3371,14 +3475,16 @@ class GearWatch final {
   static constexpr std::size_t kCapacity = 1024;
   struct Slot {
     std::uint64_t vehicle = 0;
+    std::uint32_t entity = 0;
     std::uint64_t qpc = 0;
     std::uint64_t recorded_qpc = 0;
     double radius = 0.0;
     bool called = false;
     race_ai::core::GearCaller caller;
     race_ai::core::StubbornBox stubborn;
-    // The gears the game allows, kept while he holds one.
+    // The gears the game allows, kept while he holds one, and those we put there.
     race_ai::core::GearLimits own;
+    race_ai::core::GearLimits put;
     bool held = false;
   };
   class Lock {
@@ -3394,19 +3500,25 @@ class GearWatch final {
     std::atomic_flag& flag_;
   };
 
-  Slot& Find(std::uint64_t vehicle, std::uint64_t qpc) noexcept {
+  // The game gives a later car the same address again. Its number tells them
+  // apart: the gears one car was allowed must not be put into the next.
+  Slot& Find(std::uint64_t vehicle, std::uint32_t entity) noexcept {
     Slot* oldest = &slots_[0];
     for (Slot& slot : slots_) {
-      if (slot.vehicle == vehicle) return slot;
+      if (slot.vehicle == vehicle) {
+        if (slot.entity == entity) return slot;
+        oldest = &slot;
+        break;
+      }
       // One who holds a gear is kept: he has to give it back.
       if (oldest->held ? !slot.held || slot.qpc < oldest->qpc
                        : !slot.held && slot.qpc < oldest->qpc) {
         oldest = &slot;
       }
     }
-    (void)qpc;
     *oldest = Slot{};
     oldest->vehicle = vehicle;
+    oldest->entity = entity;
     return *oldest;
   }
 
@@ -4515,6 +4627,14 @@ class LogFile final {
     return handle_ != INVALID_HANDLE_VALUE;
   }
 
+  // Goes on with a file that was closed.
+  bool Continue(const wchar_t* path) {
+    handle_ = CreateFileW(path, FILE_APPEND_DATA,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                          OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    return handle_ != INVALID_HANDLE_VALUE;
+  }
+
   ~LogFile() {
     if (handle_ != INVALID_HANDLE_VALUE) {
       if (unflushed_ != 0) {
@@ -5006,7 +5126,7 @@ class BurstLogger final {
  public:
   explicit BurstLogger(LogFile* log) : log_(log) {}
 
-  void Poll(NativeTrace* trace) noexcept {
+  void Poll(NativeTrace* trace) {
     std::array<BurstCall, 512> calls{};
     for (;;) {
       const std::size_t count = trace->DrainCalls(calls.data(), calls.size());
@@ -5064,7 +5184,7 @@ class BurstLogger final {
     }
   }
 
-  void Finish(NativeTrace* trace) noexcept {
+  void Finish(NativeTrace* trace) {
     Poll(trace);
     if (log_ == nullptr) {
       return;
@@ -5093,7 +5213,7 @@ class BurstLogger final {
     bool written = false;
   };
 
-  void AddTrigger(const BurstTrigger& trigger) noexcept {
+  void AddTrigger(const BurstTrigger& trigger) {
     ++triggers_;
     constexpr std::uint64_t kTscHz = 3792000000ull;
     std::uint64_t before = 0;
@@ -5252,13 +5372,27 @@ constexpr CodeFingerprint kFingerprints[] = {
      sizeof(hook_sites::kVehicleScalarSetterPrologue)},
 };
 
-bool MatchesBuildFingerprints(std::uint64_t base) {
+// Another mod may have hooked some of these before us: then a jump stands there.
+// Anything else means another build, or one that is not all in memory yet.
+constexpr std::size_t kMostHookedFingerprints = 3;
+
+// `hooked`, if given, gets those places, for the log.
+bool MatchesBuildFingerprints(std::uint64_t base, std::string* hooked = nullptr) {
   std::uint8_t bytes[32] = {};
+  std::size_t jumps = 0;
   for (const CodeFingerprint& fingerprint : kFingerprints) {
-    if (!ReadProcessBlock(base + fingerprint.rva, bytes, fingerprint.size) ||
-        std::memcmp(bytes, fingerprint.bytes, fingerprint.size) != 0) {
+    const std::uint64_t address = base + fingerprint.rva;
+    if (!ReadProcessBlock(address, bytes, sizeof(bytes))) return false;
+    if (std::memcmp(bytes, fingerprint.bytes, fingerprint.size) == 0) continue;
+    if (++jumps > kMostHookedFingerprints ||
+        !InlineDetour::IsJump(address, bytes, sizeof(bytes))) {
       return false;
     }
+    if (hooked == nullptr) continue;
+    char place[24];
+    std::snprintf(place, sizeof(place), " 0x%llX",
+                  static_cast<unsigned long long>(fingerprint.rva));
+    *hooked += place;
   }
   return true;
 }
@@ -5276,7 +5410,8 @@ bool ReadLivePe(std::uint64_t base, PeEvidence* evidence) {
     return false;
   }
   const std::uint64_t optional = base + pe_offset + 24;
-  std::uint8_t fields[120];
+  // As far as the debug directory, the seventh of those behind the first 112 bytes.
+  std::uint8_t fields[112 + 7 * 8];
   if (!ReadProcessBlock(optional, fields, sizeof(fields))) {
     return false;
   }
@@ -5285,10 +5420,14 @@ bool ReadLivePe(std::uint64_t base, PeEvidence* evidence) {
   }
   PeEvidence result;
   std::memcpy(&result.image_size, fields + 56, 4);
+  std::uint32_t directories = 0;
   std::uint32_t debug_rva = 0;
   std::uint32_t debug_size = 0;
-  std::memcpy(&debug_rva, fields + 112 + 6 * 8, 4);
-  std::memcpy(&debug_size, fields + 112 + 6 * 8 + 4, 4);
+  std::memcpy(&directories, fields + 108, 4);
+  if (directories > 6) {
+    std::memcpy(&debug_rva, fields + 112 + 6 * 8, 4);
+    std::memcpy(&debug_size, fields + 112 + 6 * 8 + 4, 4);
+  }
   for (std::uint32_t offset = 0; debug_rva != 0 && offset + 28 <= debug_size &&
                                 offset < 28 * 16;
        offset += 28) {
@@ -5317,8 +5456,11 @@ bool ReadLivePe(std::uint64_t base, PeEvidence* evidence) {
   return true;
 }
 
+// `mismatch` tells what is wrong with something as big as the game that is not the
+// build this mod is made for. A good start has such images too, for a moment.
 std::uint64_t FindGameImage(PeEvidence* found_evidence, LogFile* log,
-                            std::size_t* candidate_count) {
+                            std::size_t* candidate_count,
+                            const char** mismatch) {
   std::vector<std::uint64_t> candidates;
   std::array<HMODULE, 2048> modules{};
   DWORD needed = 0;
@@ -5358,22 +5500,30 @@ std::uint64_t FindGameImage(PeEvidence* found_evidence, LogFile* log,
     PeEvidence evidence;
     if (ReadLivePe(base, &evidence)) {
       ++*candidate_count;
-      if (evidence.image_size >= 0x0a000000u && evidence.image_size <= 0x0c000000u &&
-          log != nullptr) {
+      const bool as_big = evidence.image_size >= 0x0a000000u &&
+                          evidence.image_size <= 0x0c000000u;
+      if (as_big && log != nullptr) {
+        char guid[33] = {};
+        for (int i = 0; i < 16; ++i) {
+          std::snprintf(guid + 2 * i, 3, "%02x", evidence.code_view_guid[i]);
+        }
         char line[256];
         std::snprintf(line, sizeof(line),
-                      "pe_candidate base=0x%llX image_size=0x%X codeview=%s age=%u",
+                      "pe_candidate base=0x%llX image_size=0x%X codeview=%s age=%u "
+                      "guid=%s",
                       static_cast<unsigned long long>(base), evidence.image_size,
                       evidence.has_code_view ? "present" : "missing",
-                      evidence.code_view_age);
+                      evidence.code_view_age, guid);
         log->Line(line);
       }
+      // Some launchers leave no readable record. Then the code alone decides.
       const bool code_view_ok = !evidence.has_code_view ||
                                 race_ai::probe::IsExpectedBuild(evidence);
       if (code_view_ok && MatchesBuildFingerprints(base)) {
         *found_evidence = evidence;
         return base;
       }
+      if (as_big) *mismatch = code_view_ok ? "code" : "codeview";
     }
   }
   return 0;
@@ -5776,6 +5926,7 @@ void SyncMenuSnapshot(const std::optional<LiveMenuConfig>& overlay,
   snapshot.enabled = config.enabled;
   snapshot.skill = config.skill;
   snapshot.extra_speed = config.extra_speed;
+  snapshot.fun_mode = config.fun_mode;
   snapshot.aggression = config.aggression;
   snapshot.native_catchup_disabled = native_catchup_disabled;
   g_ingame_menu.SetSnapshot(snapshot);
@@ -5866,19 +6017,28 @@ TrackGuideConfigRead LoadRuntimeTrackGuideConfig(
   }
 }
 
-DWORD WINAPI WorkerMain(void*) {
+// For the log: what stood where a hook went in.
+const char* Found(const InlineDetour& detour) {
+  return detour.before_a_jump() ? "another_mods_jump" : "matched";
+}
+
+DWORD RunWorker() {
   Sleep(250);  // Let DllMain return before touching files or loader state.
   const std::wstring module_directory = ModuleDirectory();
   const std::wstring data_directory = module_directory + L"\\race_ai";
   CreateDirectoryW(data_directory.c_str(), nullptr);
-  // The game was closed while recording for a report: that is packed now.
-  const bool report_left = race_ai::report::KeepUnfinished(data_directory);
+  // The game crashed, or was closed while recording for a report: that is
+  // packed now.
+  race_ai::report::Unfinished report_left =
+      race_ai::report::KeepUnfinished(data_directory);
   LogFile log;
   if (!log.Open(data_directory + L"\\probe.log")) {
     CloseHandle(g_worker);
     g_worker = nullptr;
     return 1;
   }
+  const bool crash_log_ok = race_ai::crash::Install(data_directory, g_module,
+                                                    RACE_AI_PROBE_VERSION);
   const std::wstring track_guide_path =
       data_directory + L"\\track_guide.json";
   bool keep_logs = false;
@@ -5897,6 +6057,8 @@ DWORD WINAPI WorkerMain(void*) {
     if (!keep_logs) log.EndAfter(kShortLogLines);
     log.Line(logs ? "engine_logs enabled=true" : "engine_logs enabled=false");
     log.Line(keep_logs ? "race_logs enabled=true" : "race_logs enabled=false");
+    log.Line(crash_log_ok ? "crash_log enabled=true" : "crash_log enabled=false");
+    if (!report_left.crash.empty()) log.Line("crash_last_time=true");
   }
   const bool engine_logs = g_engine_logs.load(std::memory_order_relaxed);
   LogFile config_log;
@@ -6128,6 +6290,9 @@ DWORD WINAPI WorkerMain(void*) {
     race_ai::core::ApplyLiveMenuConfig(*menu_overlay, &policy_config,
                                        &policy_catchup_disabled);
   }
+  if (race_ai::core::FunModeCounts(policy_config)) {
+    policy_catchup_disabled = true;
+  }
   bool policy_loaded = base_policy_loaded || menu_overlay.has_value();
   const bool policy_storage_ok =
       policy_loaded && g_driver_skill.Configure(policy_config, policy_seed);
@@ -6258,13 +6423,16 @@ DWORD WINAPI WorkerMain(void*) {
   if (policy_loaded) {
     g_config_catchup_disabled.store(policy_catchup_disabled,
                                     std::memory_order_release);
-    SyncMenuSnapshot(menu_overlay, policy_config, policy_catchup_disabled);
+    // As the files have it, not as fun mode wants it: the screen saves what it
+    // is given here.
+    SyncMenuSnapshot(menu_overlay, policy_config, base_catchup_disabled);
   }
   LiveMenuConfig menu_defaults;
   if (base_policy_loaded) {
     menu_defaults.enabled = base_policy_config.enabled;
     menu_defaults.skill = base_policy_config.skill;
     menu_defaults.extra_speed = base_policy_config.extra_speed;
+    menu_defaults.fun_mode = base_policy_config.fun_mode;
     menu_defaults.aggression = base_policy_config.aggression;
     menu_defaults.native_catchup_disabled = base_catchup_disabled;
   }
@@ -6320,15 +6488,9 @@ DWORD WINAPI WorkerMain(void*) {
   // The game's grip figure for each car model. Loaded before any course is
   // chosen, since choosing one sets its reference from the catalog.
   {
-    std::ifstream file(std::filesystem::path(data_directory) /
-                           L"car_catalog.json",
-                       std::ios::binary);
     std::string text;
-    if (file) {
-      std::ostringstream contents;
-      contents << file.rdbuf();
-      text = contents.str();
-    }
+    ReadBoundedFile(data_directory + L"\\car_catalog.json",
+                    4u * 1024u * 1024u, &text);
     const int models = text.empty() ? 0 : g_track_guide.LoadCatalog(text);
     char catalog_line[160];
     std::snprintf(catalog_line, sizeof(catalog_line),
@@ -6420,13 +6582,8 @@ DWORD WINAPI WorkerMain(void*) {
   ULONGLONG next_grip_save = 0;
   std::vector<race_ai::core::CarGripBook::Entry> grip_entries;
   {
-    std::ifstream file(grip_path, std::ios::binary);
     std::string text;
-    if (file) {
-      std::ostringstream contents;
-      contents << file.rdbuf();
-      text = contents.str();
-    }
+    ReadBoundedFile(grip_path.wstring(), 4u * 1024u * 1024u, &text);
     const bool loaded = !text.empty() && g_track_guide.LoadGrip(text);
     // Only changes from here on need saving.
     g_track_guide.GripChanged(&grip_revision, &grip_entries);
@@ -6444,7 +6601,7 @@ DWORD WINAPI WorkerMain(void*) {
   std::unique_ptr<ReportRecording> report;
   race_ai::report::Packer report_packer;
   bool report_full = false;
-  if (report_left) {
+  if (report_left.any) {
     report_packer.Start(data_directory, RACE_AI_PROBE_VERSION, ReportStamp());
   }
   std::vector<FeedEvent> feed(RaceFeed::kCapacity);
@@ -6477,11 +6634,18 @@ DWORD WINAPI WorkerMain(void*) {
   ULONGLONG next_snapshot = GetTickCount64();
   ULONGLONG next_track_snapshot = GetTickCount64();
   ULONGLONG next_scan = 0;
+  // Since when no scan has found the game, but something as big. Launchers have
+  // such copies while they start it, so the player is told only after a while.
+  constexpr ULONGLONG kTellOffAfterMs = 30000;
+  ULONGLONG mismatch_since = 0;
+  bool told_off = false;
   ULONGLONG next_overlay_attempt = 0;
   std::string last_overlay_error;
   bool overlay_script_running_logged = false;
+  bool overlay_lost_logged = false;
   bool overlay_open_last = false;
   while (!StopRequested(stop_path)) {
+    race_ai::crash::StayFirst();
     const bool deep_requested =
         FileExists(data_directory + L"\\diagnostics.flag");
     if (g_deep_diagnostics.exchange(deep_requested,
@@ -6610,7 +6774,17 @@ DWORD WINAPI WorkerMain(void*) {
                     static_cast<unsigned long long>(packed.bytes),
                     packed.name.c_str());
       log.Line(packed_line);
-      if (!g_ingame_menu.report_wanted()) {
+      if (!report_left.crash.empty()) {
+        if (!FileExists(data_directory + L"\\" +
+                        IngameMenuRuntime::kDoNotAsk)) {
+          g_ingame_menu.AskAboutCrash(
+              report_left.crash,
+              packed.made ? std::filesystem::path(data_directory) / L"reports" /
+                                packed.name
+                          : std::filesystem::path());
+        }
+        report_left.crash.clear();
+      } else if (!g_ingame_menu.report_wanted()) {
         g_ingame_menu.SetReportStatus(
             packed.made ? (report_full ? "Full. " : "") + ("Saved in race_ai\\reports: " + packed.name)
                         : "Could not save the report. Is the disk full?",
@@ -6662,6 +6836,10 @@ DWORD WINAPI WorkerMain(void*) {
         overlay_script_running_logged = true;
         log.Line("settings_screen_ready key=F12");
       }
+      if (!overlay_lost_logged && g_ingame_menu.failed()) {
+        overlay_lost_logged = true;
+        log.Line("settings_screen_lost reason=exception");
+      }
       const bool overlay_open = g_ingame_menu.open();
       if (overlay_open != overlay_open_last) {
         overlay_open_last = overlay_open;
@@ -6672,15 +6850,34 @@ DWORD WINAPI WorkerMain(void*) {
     if (game_base == 0 && loop_now >= next_scan) {
       std::size_t candidate_count = 0;
       log.Line("scan_begin");
-      game_base = FindGameImage(&evidence, &log, &candidate_count);
+      const char* mismatch = nullptr;
+      game_base = FindGameImage(&evidence, &log, &candidate_count, &mismatch);
       char scan_line[128];
       std::snprintf(scan_line, sizeof(scan_line),
                     "scan_complete pe_candidates=%zu build_match=%s",
                     candidate_count, game_base != 0 ? "true" : "false");
       log.Line(scan_line);
       next_scan = GetTickCount64() + 2000;
+      if (game_base != 0 || mismatch == nullptr) {
+        mismatch_since = 0;
+      } else if (mismatch_since == 0) {
+        mismatch_since = GetTickCount64();
+      }
+      const bool off = mismatch_since != 0 &&
+                       GetTickCount64() - mismatch_since >= kTellOffAfterMs;
+      if (off != told_off) {
+        told_off = off;
+        g_ingame_menu.SetOff(off);
+        char told_line[96];
+        std::snprintf(told_line, sizeof(told_line),
+                      "game_not_recognised told=%s mismatch=%s",
+                      off ? "true" : "false",
+                      mismatch != nullptr ? mismatch : "none");
+        log.Line(told_line);
+      }
       if (game_base != 0) {
         g_game_base.store(game_base, std::memory_order_release);
+        race_ai::crash::SetGameKnown(true);
         std::uint8_t lookup[sizeof(hook_sites::kPhysicsPartLookup)] = {};
         const bool physics_records =
             ReadProcessBlock(game_base + hook_sites::kPhysicsPartLookupRva,
@@ -6698,23 +6895,47 @@ DWORD WINAPI WorkerMain(void*) {
         log.Line(line);
       }
     }
+    // The hooks are only prepared here. Their jumps are written further down,
+    // all of them while the threads stand still once.
+    std::vector<race_ai::probe::WaitingHook> waiting_hooks;
+    const auto after_prepare = [&](bool prepared,
+                                   race_ai::probe::PreparedHook* hook,
+                                   std::string failed, const char* line) {
+      if (prepared) {
+        race_ai::probe::WaitingHook waiting;
+        waiting.hook = hook;
+        waiting.went_in = line;
+        waiting.failed = std::move(failed);
+        waiting_hooks.push_back(std::move(waiting));
+      } else {
+        log.Line(line);
+      }
+    };
     if (game_base != 0 && !hook_attempted) {
       hook_attempted = true;
-      void* site = reinterpret_cast<void*>(game_base + kScriptTickRva);
+      std::string hooked;
+      MatchesBuildFingerprints(game_base, &hooked);
+      if (!hooked.empty()) {
+        log.Line(("hooked_by_another_mod_before_us rva=" + hooked.substr(1)).c_str());
+      }
+      void* site = reinterpret_cast<void*>(game_base + kScriptTickJumpRva);
+      const bool as_in_the_game =
+          std::memcmp(site, kScriptTickJump, sizeof(kScriptTickJump)) == 0;
       std::string error;
-      hook_ok = g_detour.Install(site, kScriptTickPrologue,
-                                 sizeof(kScriptTickPrologue),
-                                 sizeof(kScriptTickPrologue), &ObserveScriptTick,
+      hook_ok = g_detour.Prepare(site, kScriptTickJump, sizeof(kScriptTickJump),
+                                 sizeof(kScriptTickJump), &ObserveScriptTick,
+                                 nullptr,
                                  &error);
       char line[256];
       if (hook_ok) {
         std::snprintf(line, sizeof(line),
-                      "hook_installed rva=0x%llX bytes=19 expected_prologue=matched",
-                      static_cast<unsigned long long>(kScriptTickRva));
+                      "hook_installed rva=0x%llX bytes=5 expected=%s",
+                      static_cast<unsigned long long>(kScriptTickJumpRva),
+                      as_in_the_game ? "matched" : "another_mods_jump");
       } else {
         std::snprintf(line, sizeof(line), "hook_failed reason=%s", error.c_str());
       }
-      log.Line(line);
+      after_prepare(hook_ok, &g_detour, "hook_failed", line);
 
     }
     if (game_base != 0 && !native_attempted) {
@@ -6725,19 +6946,19 @@ DWORD WINAPI WorkerMain(void*) {
         error = "native trace storage allocation failed";
       } else {
         const std::uint64_t site_address = game_base + kNativeCallRva;
-        native_ok = g_native_tap.Install(site_address, kNativeCallSequence,
+        native_ok = g_native_tap.Prepare(site_address, kNativeCallSequence,
                                          sizeof(kNativeCallSequence), &ObserveNativeCall,
                                          &error);
       }
       char line[256];
       if (native_ok) {
         std::snprintf(line, sizeof(line),
-                      "native_hook_installed rva=0x%llX bytes=14 patch_offset=8 expected=matched",
+                      "native_hook_installed rva=0x%llX bytes=6 expected=matched",
                       static_cast<unsigned long long>(kNativeCallRva));
       } else {
         std::snprintf(line, sizeof(line), "native_hook_failed reason=%s", error.c_str());
       }
-      log.Line(line);
+      after_prepare(native_ok, &g_native_tap, "native_hook_failed", line);
     }
     if (game_base != 0 && !config_attempted) {
       config_attempted = true;
@@ -6754,71 +6975,78 @@ DWORD WINAPI WorkerMain(void*) {
                           1048576.0);
         log.Line(memory_line);
         std::string writer_error;
-        config_writer_ok = g_writer_detour.Install(
+        config_writer_ok = g_writer_detour.Prepare(
             reinterpret_cast<void*>(game_base + hook_sites::kConfigWriterRva),
             hook_sites::kConfigWriterPrologue,
             sizeof(hook_sites::kConfigWriterPrologue),
-            hook_sites::kConfigWriterPatchSize, &ObserveConfigWriter,
+            hook_sites::kConfigWriterPatchSize, &ObserveConfigWriter, nullptr,
             &writer_error);
         char line[320];
         if (config_writer_ok) {
           std::snprintf(
               line, sizeof(line),
-              "config_writer_hook_installed rva=0x%llX bytes=%zu expected=matched",
+              "config_writer_hook_installed rva=0x%llX bytes=%zu expected=%s",
               static_cast<unsigned long long>(hook_sites::kConfigWriterRva),
-              sizeof(hook_sites::kConfigWriterPrologue));
+              sizeof(hook_sites::kConfigWriterPrologue),
+              Found(g_writer_detour));
         } else {
           std::snprintf(line, sizeof(line),
                         "config_writer_hook_failed reason=%s",
                         writer_error.c_str());
         }
-        log.Line(line);
+        after_prepare(config_writer_ok, &g_writer_detour,
+                      "config_writer_hook_failed", line);
 
         std::string consumer_error;
-        config_consumer_ok = g_consumer_detour.Install(
+        config_consumer_ok = g_consumer_detour.Prepare(
             reinterpret_cast<void*>(game_base + kConfigConsumerRva),
             kConfigConsumerPrologue, sizeof(kConfigConsumerPrologue),
-            sizeof(kConfigConsumerPrologue), &ObserveConfigConsumer,
+            sizeof(kConfigConsumerPrologue), &ObserveConfigConsumer, nullptr,
             &consumer_error);
         if (config_consumer_ok) {
           std::snprintf(
               line, sizeof(line),
-              "config_consumer_hook_installed rva=0x%llX bytes=8 expected=matched",
-              static_cast<unsigned long long>(kConfigConsumerRva));
+              "config_consumer_hook_installed rva=0x%llX bytes=8 expected=%s",
+              static_cast<unsigned long long>(kConfigConsumerRva),
+              Found(g_consumer_detour));
         } else {
           std::snprintf(line, sizeof(line),
                         "config_consumer_hook_failed reason=%s",
                         consumer_error.c_str());
         }
-        log.Line(line);
+        after_prepare(config_consumer_ok, &g_consumer_detour,
+                      "config_consumer_hook_failed", line);
       }
     }
     if (game_base != 0 && !drive_command_attempted) {
       drive_command_attempted = true;
       std::string error;
-      drive_command_ok = g_drive_command_detour.Install(
+      drive_command_ok = g_drive_command_detour.Prepare(
           reinterpret_cast<void*>(game_base + hook_sites::kDriveCommandRva),
           hook_sites::kDriveCommandPrologue,
           sizeof(hook_sites::kDriveCommandPrologue),
-          sizeof(hook_sites::kDriveCommandPrologue), &ObserveDriveCommand,
+          sizeof(hook_sites::kDriveCommandPrologue),
+          &ObserveDriveCommand, nullptr,
           &error);
       char line[320];
       if (drive_command_ok) {
         std::snprintf(
             line, sizeof(line),
-            "drive_command_hook_installed rva=0x%llX bytes=%zu expected=matched",
+            "drive_command_hook_installed rva=0x%llX bytes=%zu expected=%s",
             static_cast<unsigned long long>(hook_sites::kDriveCommandRva),
-            sizeof(hook_sites::kDriveCommandPrologue));
+            sizeof(hook_sites::kDriveCommandPrologue),
+            Found(g_drive_command_detour));
       } else {
         std::snprintf(line, sizeof(line),
                       "drive_command_hook_failed reason=%s", error.c_str());
       }
-      log.Line(line);
+      after_prepare(drive_command_ok, &g_drive_command_detour,
+                    "drive_command_hook_failed", line);
     }
     if (game_base != 0 && !scalar_setters_attempted) {
       scalar_setters_attempted = true;
       std::string limit_error;
-      vehicle_limit_ok = g_vehicle_limit_detour.Install(
+      vehicle_limit_ok = g_vehicle_limit_detour.Prepare(
           reinterpret_cast<void*>(game_base + hook_sites::kVehicleLimitSetterRva),
           hook_sites::kVehicleLimitSetterPrologue,
           sizeof(hook_sites::kVehicleLimitSetterPrologue),
@@ -6828,17 +7056,19 @@ DWORD WINAPI WorkerMain(void*) {
       if (vehicle_limit_ok) {
         std::snprintf(
             line, sizeof(line),
-            "vehicle_limit_hook_installed rva=0x%llX bytes=%zu expected=matched",
+            "vehicle_limit_hook_installed rva=0x%llX bytes=%zu expected=%s",
             static_cast<unsigned long long>(hook_sites::kVehicleLimitSetterRva),
-            sizeof(hook_sites::kVehicleLimitSetterPrologue));
+            sizeof(hook_sites::kVehicleLimitSetterPrologue),
+            Found(g_vehicle_limit_detour));
       } else {
         std::snprintf(line, sizeof(line), "vehicle_limit_hook_failed reason=%s",
                       limit_error.c_str());
       }
-      log.Line(line);
+      after_prepare(vehicle_limit_ok, &g_vehicle_limit_detour,
+                    "vehicle_limit_hook_failed", line);
 
       std::string scalar_error;
-      vehicle_scalar_ok = g_vehicle_scalar_detour.Install(
+      vehicle_scalar_ok = g_vehicle_scalar_detour.Prepare(
           reinterpret_cast<void*>(game_base + hook_sites::kVehicleScalarSetterRva),
           hook_sites::kVehicleScalarSetterPrologue,
           sizeof(hook_sites::kVehicleScalarSetterPrologue),
@@ -6847,79 +7077,87 @@ DWORD WINAPI WorkerMain(void*) {
       if (vehicle_scalar_ok) {
         std::snprintf(
             line, sizeof(line),
-            "vehicle_scalar_hook_installed rva=0x%llX bytes=%zu expected=matched",
+            "vehicle_scalar_hook_installed rva=0x%llX bytes=%zu expected=%s",
             static_cast<unsigned long long>(hook_sites::kVehicleScalarSetterRva),
-            sizeof(hook_sites::kVehicleScalarSetterPrologue));
+            sizeof(hook_sites::kVehicleScalarSetterPrologue),
+            Found(g_vehicle_scalar_detour));
       } else {
         std::snprintf(line, sizeof(line), "vehicle_scalar_hook_failed reason=%s",
                       scalar_error.c_str());
       }
-      log.Line(line);
+      after_prepare(vehicle_scalar_ok, &g_vehicle_scalar_detour,
+                    "vehicle_scalar_hook_failed", line);
     }
     if (game_base != 0 && !vehicle_entity_attempted) {
       vehicle_entity_attempted = true;
       std::string error;
-      vehicle_entity_ok = g_vehicle_entity_detour.Install(
+      vehicle_entity_ok = g_vehicle_entity_detour.Prepare(
           reinterpret_cast<void*>(game_base + hook_sites::kVehicleMissionUpdateRva),
           hook_sites::kVehicleMissionUpdatePrologue,
           sizeof(hook_sites::kVehicleMissionUpdatePrologue),
           sizeof(hook_sites::kVehicleMissionUpdatePrologue),
-          &ObserveVehicleMissionUpdate, &error);
+          &ObserveVehicleMissionUpdate, nullptr, &error);
       char line[320];
       if (vehicle_entity_ok) {
         std::snprintf(
             line, sizeof(line),
-            "vehicle_entity_hook_installed rva=0x%llX bytes=%zu expected=matched",
+            "vehicle_entity_hook_installed rva=0x%llX bytes=%zu expected=%s",
             static_cast<unsigned long long>(
                 hook_sites::kVehicleMissionUpdateRva),
-            sizeof(hook_sites::kVehicleMissionUpdatePrologue));
+            sizeof(hook_sites::kVehicleMissionUpdatePrologue),
+            Found(g_vehicle_entity_detour));
       } else {
         std::snprintf(line, sizeof(line), "vehicle_entity_hook_failed reason=%s",
                       error.c_str());
       }
-      log.Line(line);
+      after_prepare(vehicle_entity_ok, &g_vehicle_entity_detour,
+                    "vehicle_entity_hook_failed", line);
 
       std::string error_b;
-      const bool ok_b = g_vehicle_entity_b_detour.Install(
+      const bool ok_b = g_vehicle_entity_b_detour.Prepare(
           reinterpret_cast<void*>(
               game_base + hook_sites::kVehicleMissionUpdateBRva),
           hook_sites::kVehicleMissionUpdateBPrologue,
           sizeof(hook_sites::kVehicleMissionUpdateBPrologue),
           sizeof(hook_sites::kVehicleMissionUpdateBPrologue),
-          &ObserveVehicleMissionUpdateB, &error_b);
+          &ObserveVehicleMissionUpdateB, nullptr, &error_b);
       if (ok_b) {
         std::snprintf(
             line, sizeof(line),
-            "vehicle_entity_b_hook_installed rva=0x%llX bytes=%zu expected=matched",
+            "vehicle_entity_b_hook_installed rva=0x%llX bytes=%zu expected=%s",
             static_cast<unsigned long long>(
                 hook_sites::kVehicleMissionUpdateBRva),
-            sizeof(hook_sites::kVehicleMissionUpdateBPrologue));
+            sizeof(hook_sites::kVehicleMissionUpdateBPrologue),
+            Found(g_vehicle_entity_b_detour));
       } else {
         std::snprintf(line, sizeof(line), "vehicle_entity_b_hook_failed reason=%s",
                       error_b.c_str());
       }
-      log.Line(line);
+      after_prepare(ok_b, &g_vehicle_entity_b_detour,
+                    "vehicle_entity_b_hook_failed", line);
 
       std::string error_c;
-      const bool ok_c = g_vehicle_entity_c_detour.Install(
+      const bool ok_c = g_vehicle_entity_c_detour.Prepare(
           reinterpret_cast<void*>(
               game_base + hook_sites::kVehicleMissionUpdateCRva),
           hook_sites::kVehicleMissionUpdateCPrologue,
           sizeof(hook_sites::kVehicleMissionUpdateCPrologue),
           sizeof(hook_sites::kVehicleMissionUpdateCPrologue),
-          &ObserveVehicleMissionUpdateC, &error_c);
+          &ObserveVehicleMissionUpdateC, nullptr, &error_c);
       if (ok_c) {
         std::snprintf(
             line, sizeof(line),
-            "vehicle_entity_c_hook_installed rva=0x%llX bytes=%zu expected=matched",
+            "vehicle_entity_c_hook_installed rva=0x%llX bytes=%zu expected=%s",
             static_cast<unsigned long long>(
                 hook_sites::kVehicleMissionUpdateCRva),
-            sizeof(hook_sites::kVehicleMissionUpdateCPrologue));
+            sizeof(hook_sites::kVehicleMissionUpdateCPrologue),
+            Found(g_vehicle_entity_c_detour));
       } else {
         std::snprintf(line, sizeof(line), "vehicle_entity_c_hook_failed reason=%s",
                       error_c.c_str());
       }
-      log.Line(line);
+      after_prepare(ok_c, &g_vehicle_entity_c_detour,
+                    "vehicle_entity_c_hook_failed", line);
     }
     if (game_base != 0 && mode_a_hooks_requested && !mode_a_attempted) {
       mode_a_attempted = true;
@@ -6965,19 +7203,19 @@ DWORD WINAPI WorkerMain(void*) {
       }};
       for (std::size_t index = 0; index < specs.size(); ++index) {
         std::string error;
-        const bool installed = g_mode_a_detours[index].Install(
+        const bool prepared = g_mode_a_detours[index].Prepare(
             reinterpret_cast<void*>(game_base + specs[index].rva),
             specs[index].prologue, specs[index].bytes, specs[index].bytes,
             &ObserveScalarRegular, &ObserveModeACall, &error);
         char line[360];
-        if (installed) {
-          ++mode_a_hooks_ok;
+        if (prepared) {
           std::snprintf(
               line, sizeof(line),
               "mode_a_hook_installed site=%zu rva=0x%llX bytes=%zu "
-              "expected=matched",
+              "expected=%s",
               index, static_cast<unsigned long long>(specs[index].rva),
-              specs[index].bytes);
+              specs[index].bytes,
+              Found(g_mode_a_detours[index]));
         } else {
           std::snprintf(
               line, sizeof(line),
@@ -6985,7 +7223,34 @@ DWORD WINAPI WorkerMain(void*) {
               static_cast<unsigned long long>(specs[index].rva),
               error.c_str());
         }
-        log.Line(line);
+        after_prepare(prepared, &g_mode_a_detours[index],
+                      "mode_a_hook_failed site=" + std::to_string(index), line);
+      }
+    }
+    if (!waiting_hooks.empty()) {
+      char line[64];
+      std::snprintf(line, sizeof(line), "hooks_prepared count=%zu",
+                    waiting_hooks.size());
+      log.Line(line);
+      race_ai::probe::WriteTogether(&waiting_hooks);
+      for (const race_ai::probe::WaitingHook& waiting : waiting_hooks) {
+        std::string said = waiting.error.empty()
+                               ? waiting.went_in
+                               : waiting.failed + " reason=" + waiting.error;
+        if (waiting.tries > 1) said += " tries=" + std::to_string(waiting.tries);
+        log.Line(said.c_str());
+      }
+      hook_ok = g_detour.installed();
+      native_ok = g_native_tap.installed();
+      config_writer_ok = g_writer_detour.installed();
+      config_consumer_ok = g_consumer_detour.installed();
+      drive_command_ok = g_drive_command_detour.installed();
+      vehicle_limit_ok = g_vehicle_limit_detour.installed();
+      vehicle_scalar_ok = g_vehicle_scalar_detour.installed();
+      vehicle_entity_ok = g_vehicle_entity_detour.installed();
+      mode_a_hooks_ok = 0;
+      for (const InlineDetour& detour : g_mode_a_detours) {
+        if (detour.installed()) ++mode_a_hooks_ok;
       }
     }
     if (g_consumer_detour.installed() &&
@@ -7107,11 +7372,12 @@ DWORD WINAPI WorkerMain(void*) {
               std::snprintf(
                   line, sizeof(line),
                   "live_menu_applied enabled=%s skill=%.4f aggression=%.4f "
-                  "native_catchup_disabled=%s verstappen=%s",
+                  "native_catchup_disabled=%s verstappen=%s fun_mode=%s",
                   parsed.config.enabled ? "true" : "false",
                   parsed.config.skill, parsed.config.aggression,
                   parsed.config.native_catchup_disabled ? "true" : "false",
-                  parsed.config.extra_speed ? "true" : "false");
+                  parsed.config.extra_speed ? "true" : "false",
+                  parsed.config.fun_mode ? "true" : "false");
               log.Line(line);
             } else if (parsed.status == LiveMenuParseStatus::kMissing) {
               if (menu_overlay.has_value()) {
@@ -7156,6 +7422,7 @@ DWORD WINAPI WorkerMain(void*) {
           race_ai::core::ApplyLiveMenuConfig(*menu_overlay, &candidate,
                                              &candidate_disable);
         }
+        if (race_ai::core::FunModeCounts(candidate)) candidate_disable = true;
         const bool has_policy =
             base_policy_loaded || menu_overlay.has_value();
         const bool driver_update_ok =
@@ -7175,7 +7442,7 @@ DWORD WINAPI WorkerMain(void*) {
           policy_loaded = true;
           g_config_catchup_disabled.store(candidate_disable,
                                           std::memory_order_release);
-          SyncMenuSnapshot(menu_overlay, policy_config, candidate_disable);
+          SyncMenuSnapshot(menu_overlay, policy_config, base_catchup_disabled);
           const bool policy_source_changed = base_changed || menu_changed;
           const char* source = !policy_source_changed
                                    ? "track_guide.json"
@@ -7303,9 +7570,9 @@ DWORD WINAPI WorkerMain(void*) {
       const float wetness =
           road_made_wet ? static_cast<float>(track_config.wet_road_test)
                         : -0.01f;
-      SetLive(g_game_base.load(std::memory_order_acquire) +
-                  hook_sites::kWetnessOverrideRva,
-              wetness);
+      if (game_base != 0) {
+        SetLive(game_base + hook_sites::kWetnessOverrideRva, wetness);
+      }
     }
     if (CarDataQueue::Car car; g_car_data_queue.Next(&car) && keep_logs) {
       if (!car_data) {
@@ -7328,7 +7595,10 @@ DWORD WINAPI WorkerMain(void*) {
           (policy_loaded && policy_config.enabled
                ? race_ai::core::kFeedControllerOn
                : 0u) |
-          (policy_catchup_disabled ? race_ai::core::kFeedCatchUpOff : 0u);
+          (policy_catchup_disabled ? race_ai::core::kFeedCatchUpOff : 0u) |
+          (race_ai::core::FunModeCounts(policy_config)
+               ? race_ai::core::kFeedFunMode
+               : 0u);
       const bool extra_speed = race_ai::core::ExtraSpeedCounts(
           policy_config.skill, policy_config.extra_speed);
       if (settings != feed_settings || extra_speed != feed_settings_extra ||
@@ -7389,12 +7659,10 @@ DWORD WINAPI WorkerMain(void*) {
         }
         if (track_config.calm_half_test &&
             track_config.calm_game_drivers > 0.0) {
-          while (g_road_manners_lock.test_and_set(std::memory_order_acquire)) {
-            _mm_pause();
-          }
-          const std::vector<race_ai::core::MixedGrid::Seat> seats =
-              g_calm_grid.seats();
-          g_road_manners_lock.clear(std::memory_order_release);
+          const std::vector<race_ai::core::MixedGrid::Seat> seats = [] {
+            const SpinHold hold(g_road_manners_lock);
+            return g_calm_grid.seats();
+          }();
           std::uint64_t sides = seats.size();
           for (const auto& seat : seats) {
             sides = (sides ^ seat.vehicle ^ (seat.game ? 1u : 0u)) *
@@ -7528,6 +7796,7 @@ DWORD WINAPI WorkerMain(void*) {
         report->cars.Write(feed.data(), count * sizeof(FeedEvent));
       }
       g_ingame_menu.SetCourseStatus(director->status());
+      race_ai::crash::SetRace(director->status());
     }
     if (keep_logs && hook_ok && now >= next_snapshot) {
       LogSnapshot(&log);
@@ -7609,6 +7878,12 @@ DWORD WINAPI WorkerMain(void*) {
                           " object=%.1f,%.2f,%.1f shift=%.2f",
                           snapshot.object_front_m, snapshot.object_lane_m,
                           snapshot.object_along_mps, snapshot.object_shift_m);
+          }
+          if (snapshot.fun_loss > 0.0) {
+            const std::size_t used = std::strlen(line);
+            std::snprintf(line + used, sizeof(line) - used,
+                          " fun_gap=%.2f fun_loss=%.4f", snapshot.fun_gap_sec,
+                          snapshot.fun_loss);
           }
           if (track_guide_log_ok) track_guide_log.Line(line);
           if (report != nullptr) report->guide.Line(line);
@@ -8072,9 +8347,73 @@ DWORD WINAPI WorkerMain(void*) {
   } else {
     log.Line("shutdown_clean=true");
   }
+  race_ai::crash::Uninstall();
   CloseHandle(g_worker);
   g_worker = nullptr;
   return restored ? 0 : 2;
+}
+
+// The worker thread cannot go on. The hooks stay in the game's code, and what
+// they read is global or never freed, so all there is to do is to have them
+// leave everything to the game, as with the drivers switched off, and to say
+// so. There may be no memory left: nothing here asks for any.
+void GiveUp(const char* reason) noexcept {
+  g_track_guide.SwitchOff();
+  g_mode_a_control.SwitchOff();
+  g_driver_skill.SwitchOff();
+  g_speed_help.on.store(false, std::memory_order_relaxed);
+  g_config_catchup_disabled.store(false, std::memory_order_release);
+  g_bypass_native_consumer.store(false, std::memory_order_release);
+  g_consumer_detour.SetBypassOriginal(false);
+  g_suppress_native_config.store(false, std::memory_order_release);
+  g_speed_demand_cap.store(0.0f, std::memory_order_release);
+  g_steer_bias_meters.store(0.0f, std::memory_order_release);
+  g_calm_game_drivers.store(0.0f, std::memory_order_relaxed);
+  g_game_driver_pace.store(1.0f, std::memory_order_relaxed);
+  g_race_active.store(false, std::memory_order_relaxed);
+  g_mode_a_capture.store(false, std::memory_order_release);
+  g_deep_diagnostics.store(false, std::memory_order_release);
+
+  // Beside the DLL, as ModuleDirectory has it.
+  static wchar_t path[32768 + 32];
+  const DWORD size = GetModuleFileNameW(g_module, path, 32768);
+  std::size_t end = size < 32768 ? size : 0;
+  while (end != 0 && path[end - 1] != L'\\' && path[end - 1] != L'/') --end;
+  std::wcscpy(path + end, L"race_ai\\probe.log");
+  LogFile log;
+  char line[256];
+  std::snprintf(line, sizeof(line),
+                "worker_failed reason=%s driving=game until=restart", reason);
+  if (log.Continue(path)) log.Line(line);
+
+  // With our jumps still in the game this DLL must not go away.
+  HMODULE kept = nullptr;
+  GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                         GET_MODULE_HANDLE_EX_FLAG_PIN,
+                     reinterpret_cast<const wchar_t*>(&g_module), &kept);
+  // Nobody would act on what is set there.
+  g_ingame_menu.Stop();
+  // Whoever was still giving a car speed has finished by now.
+  Sleep(100);
+  g_speed_help.TidyUp(true);
+  log.Line("worker_stopped hooks=idle");
+  CloseHandle(g_worker);
+  g_worker = nullptr;
+}
+
+// What gets out of a thread ends the game. Only C++ exceptions are caught here;
+// a crash goes on to the crash log.
+DWORD WINAPI WorkerMain(void*) {
+  try {
+    return RunWorker();
+  } catch (const std::filesystem::filesystem_error&) {
+    GiveUp("file system");  // Its own text names the player's folders.
+  } catch (const std::exception& error) {
+    GiveUp(error.what());
+  } catch (...) {
+    GiveUp("unknown");
+  }
+  return 3;
 }
 
 }  // namespace
@@ -8087,11 +8426,19 @@ extern "C" __declspec(dllexport) const char* __cdecl RaceAI_ProbeVersion(void) {
   return RACE_AI_PROBE_VERSION;
 }
 
-BOOL WINAPI DllMain(HMODULE module, DWORD reason, LPVOID) {
+BOOL WINAPI DllMain(HMODULE module, DWORD reason, LPVOID process_ends) {
   if (reason == DLL_PROCESS_ATTACH) {
     DisableThreadLibraryCalls(module);
     g_module = module;
+    // The hooks lead into this module, so it stays until the game ends, whoever
+    // calls FreeLibrary. Before the worker, which could be cut off just as well.
+    HMODULE pinned = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                           GET_MODULE_HANDLE_EX_FLAG_PIN,
+                       reinterpret_cast<LPCWSTR>(module), &pinned);
     g_worker = CreateThread(nullptr, 0, &WorkerMain, nullptr, 0, nullptr);
+  } else if (reason == DLL_PROCESS_DETACH && process_ends != nullptr) {
+    race_ai::crash::AtExit();
   }
   return TRUE;
 }

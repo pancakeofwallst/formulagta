@@ -8,7 +8,8 @@
 
 // The file a player can attach to a problem report. Races are recorded into
 // race_ai/reports/recording while the player's switch is on; afterwards all of
-// it goes into one zip beside that folder. Nothing here sends anything.
+// it goes into one zip beside that folder. After a crash its log goes the same
+// way, whether or not a race was being recorded. Nothing here sends anything.
 namespace race_ai::report {
 
 // With the recordings no larger than this the zip stays under the 25 MB that
@@ -21,10 +22,13 @@ inline constexpr std::uint64_t kMostRecorded = 90u * 1000u * 1000u;
 // Makes the folder to record into.
 [[nodiscard]] bool Prepare(const std::filesystem::path& data);
 
-// The game was closed while recording: puts that session's start-up log beside
-// what it recorded, before this session's takes its place. True if there is
-// something to pack.
-bool KeepUnfinished(const std::filesystem::path& data);
+struct Unfinished {
+  bool any = false;   // There is something to pack.
+  std::string crash;  // The log of the crash, if it was one.
+};
+// The game crashed, or was closed while recording: puts that session's start-up
+// log beside what is there of it, before this session's takes its place.
+Unfinished KeepUnfinished(const std::filesystem::path& data);
 
 struct Result {
   bool made = false;

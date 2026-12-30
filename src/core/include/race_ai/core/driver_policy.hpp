@@ -17,6 +17,9 @@ enum class DrivingMistake : std::uint8_t {
 // that 0.05 of skill is one percent of a lap.
 inline constexpr double kMostLapLoss = 0.20;
 [[nodiscard]] double LapLossForSkill(double skill);
+// The skill at which a lap takes this much longer still, never below 0. Exactly
+// the same skill for no loss.
+[[nodiscard]] double SkillWithLoss(double skill, double more_loss);
 // Share of the easy speed plan that costs that much time. Simulated alone on five
 // circuits with 20 pairs of car and course (2026-12-24): within about one percent
 // of a lap of this on each circuit.
@@ -55,6 +58,8 @@ struct DriverPolicyConfig {
   double skill = 0.5;
   // Verstappen mode: our drivers' cars are quicker than they should be.
   bool extra_speed = false;
+  // Fun mode: drivers ahead of the player wait for him (FunMode).
+  bool fun_mode = false;
   double aggression = 0.5;
   // Demand drops below this straight-line envelope speed are treated as pace
   // changes (rolling starts, traffic lifts), not racing corners. Observed
@@ -69,6 +74,10 @@ struct DriverPolicyConfig {
   double mistake_slow_loss = 0.35;
   double aggression_risk = 0.03;
 };
+
+// Whether anybody waits for the player: not while the game drives his opponents,
+// and not in Verstappen mode, where nobody holds back.
+[[nodiscard]] bool FunModeCounts(const DriverPolicyConfig& config);
 
 struct DriverPolicyDecision {
   double engine_request_mps = 0.0;

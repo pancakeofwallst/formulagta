@@ -1,4 +1,5 @@
 #include "interpreter_tap.hpp"
+#include "gateway_unwind.hpp"
 #include "thread_pause.hpp"
 
 #include <windows.h>
@@ -12,8 +13,19 @@ namespace race_ai::probe {
 namespace {
 
 constexpr std::size_t kGatewaySize = 0x1000;
-constexpr std::size_t kPatchOffset = 8;
-constexpr std::size_t kPatchSize = 5;
+// A nop and then the jump. The function that the interpreter called returns to
+// the first of these bytes, and when Windows unwinds from there it takes a jump
+// out of the function for the end of it: it would then look for the caller in
+// the wrong place, and the game could no longer catch its own exceptions.
+constexpr std::size_t kPatchSize = 6;
+// mov eax, [rip + disp32], the instruction that the jump takes the place of.
+constexpr std::uint8_t kReplaced[2] = {0x8b, 0x05};
+constexpr std::size_t kReplacedSize = 6;
+// Behind the address that the gateway pushes, so that a call from it finds the
+// stack as Windows wants it.
+constexpr std::uint32_t kAlignment = 0x08;
+// What Windows lets every called function use above its return address.
+constexpr std::uint32_t kCallbackRoom = 0x20;
 
 std::uint64_t AddressOf(const void* pointer) {
   return reinterpret_cast<std::uint64_t>(pointer);
@@ -62,24 +74,28 @@ bool WriteCode(std::uint64_t address, const std::uint8_t* bytes, std::size_t len
   // Every other process thread is suspended by the caller.
   std::memcpy(reinterpret_cast<void*>(address), bytes, length);
   FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(address), length);
+  // The new bytes are in place and run even if this fails. It must not count as
+  // a failure: the caller would free the gateway that they already jump to.
   DWORD ignored = 0;
-  if (VirtualProtect(reinterpret_cast<void*>(address), length, old_protect,
-                     &ignored) == FALSE) {
-    *error = "VirtualProtect could not restore page protection";
-    return false;
-  }
+  VirtualProtect(reinterpret_cast<void*>(address), length, old_protect, &ignored);
   return true;
 }
 
 std::vector<std::uint8_t> MakeGateway(std::uint64_t site,
                                       const std::uint8_t* original,
-                                      std::size_t original_size,
-                                      InterpreterTap::Callback callback) {
+                                      InterpreterTap::Callback callback,
+                                      std::size_t* pushes,
+                                      std::size_t* covered) {
   std::vector<std::uint8_t> code;
   code.reserve(256);
-  // Replay lea rcx,[rsp+a8]; vzeroupper; call r15. The real handler writes its
-  // result before the integer-only observer runs.
-  code.insert(code.end(), original, original + original_size);
+  // The stack is made to look as if the interpreter had called this gateway: the
+  // address where it goes on lies on top. Whoever unwinds from here then finds
+  // the interpreter as if there were no tap, wherever the gateway lies.
+  Append(&code, {0xff, 0x35, 0x00, 0x00, 0x00, 0x00});  // push [resume]
+  const std::size_t after_push = code.size();
+  static_assert(kAlignment == 0x08);
+  Append(&code, {0x48, 0x83, 0xec, 0x08});  // sub rsp, 8
+  *pushes = code.size();
   code.push_back(0x9c);
   const std::uint8_t first_pushes[] = {0x50, 0x51, 0x52, 0x53, 0x55, 0x56, 0x57};
   code.insert(code.end(), std::begin(first_pushes), std::end(first_pushes));
@@ -87,30 +103,45 @@ std::vector<std::uint8_t> MakeGateway(std::uint64_t site,
     code.push_back(0x41);
     code.push_back(low);
   }
-  // 16 pushes preserve alignment. old RSP+0xa8 equals current RSP+0x128.
-  Append(&code, {0x48, 0x8b, 0x14, 0x24});
-  Append(&code, {0x48, 0x8d, 0x8c, 0x24, 0x28, 0x01, 0x00, 0x00});
+  static_assert(kCallbackRoom == 0x20);
+  Append(&code, {0x48, 0x81, 0xec, 0x20, 0x00, 0x00, 0x00});  // sub rsp, 0x20
+  // The handler was in r15, which it had to keep, and what it was called with at
+  // rsp+0xa8. That is now rsp+0x158: 0x20 for the callback, 0x80 pushed, eight
+  // for the alignment, and the address.
+  Append(&code, {0x48, 0x8b, 0x54, 0x24, 0x20});
+  Append(&code, {0x48, 0x8d, 0x8c, 0x24, 0x58, 0x01, 0x00, 0x00});
   Append(&code, {0x48, 0xb8});
   AppendU64(&code, AddressOf(callback));
   Append(&code, {0xff, 0xd0});
+  // One more, because the address that the call returns to counts as well.
+  *covered = code.size() + 1;
+  Append(&code, {0x48, 0x81, 0xc4, 0x20, 0x00, 0x00, 0x00});  // add rsp, 0x20
   for (int low = 0x5f; low >= 0x58; --low) {
     code.push_back(0x41);
     code.push_back(static_cast<std::uint8_t>(low));
   }
   const std::uint8_t restores[] = {0x5f, 0x5e, 0x5d, 0x5b, 0x5a, 0x59, 0x58, 0x9d};
   code.insert(code.end(), std::begin(restores), std::end(restores));
+  Append(&code, {0x48, 0x8d, 0x64, 0x24, 0x10});  // lea rsp, [rsp+0x10]
+  // The replaced instruction, which reads a place relative to its own:
+  // mov rax, that place; mov eax, [rax].
+  std::int32_t relative = 0;
+  std::memcpy(&relative, original + sizeof(kReplaced), sizeof(relative));
+  Append(&code, {0x48, 0xb8});
+  AppendU64(&code, site + kReplacedSize + static_cast<std::int64_t>(relative));
+  Append(&code, {0x8b, 0x00});
   Append(&code, {0xff, 0x25, 0x00, 0x00, 0x00, 0x00});
-  AppendU64(&code, site + original_size);
+  const std::int32_t resume = static_cast<std::int32_t>(code.size() - after_push);
+  std::memcpy(code.data() + after_push - sizeof(resume), &resume, sizeof(resume));
+  AppendU64(&code, site + kReplacedSize);
   return code;
 }
 
 }  // namespace
 
 InterpreterTap::~InterpreterTap() {
-  std::string ignored;
-  if (installed()) {
-    Restore(&ignored);
-  }
+  // As in ~InlineDetour: the process ends, and there is nobody to wait for.
+  active_.store(false, std::memory_order_release);
 }
 
 void __cdecl InterpreterTap::Dispatch(void* call_context, void* handler) noexcept {
@@ -129,8 +160,25 @@ bool InterpreterTap::Install(std::uint64_t interpreter_site,
                              const std::uint8_t* expected_site_bytes,
                              std::size_t expected_size, Callback callback,
                              std::string* error) {
+  if (!Prepare(interpreter_site, expected_site_bytes, expected_size, callback,
+               error)) {
+    return false;
+  }
+  ThreadPause others;
+  const char* problem = "";
+  const bool written =
+      others.Stop(AddressOf(site_), kReplacedSize, &problem) && Write(&problem);
+  others.Resume();
+  return Finish(written, problem, error);
+}
+
+bool InterpreterTap::Prepare(std::uint64_t interpreter_site,
+                             const std::uint8_t* expected_site_bytes,
+                             std::size_t expected_size, Callback callback,
+                             std::string* error) {
   if (installed() || expected_site_bytes == nullptr || callback == nullptr ||
-      expected_size < kPatchOffset + kPatchSize || expected_size > sizeof(expected_)) {
+      expected_size < kReplacedSize || expected_size > sizeof(expected_) ||
+      std::memcmp(expected_site_bytes, kReplaced, sizeof(kReplaced)) != 0) {
     *error = "invalid interpreter tap request";
     return false;
   }
@@ -145,9 +193,12 @@ bool InterpreterTap::Install(std::uint64_t interpreter_site,
     error->assign(wide_error.begin(), wide_error.end());
     return false;
   }
+  std::size_t pushes = 0;
+  std::size_t covered = 0;
   const std::vector<std::uint8_t> gateway =
-      MakeGateway(interpreter_site, expected_site_bytes, expected_size, &InterpreterTap::Dispatch);
-  if (gateway.size() > kGatewaySize ||
+      MakeGateway(interpreter_site, expected_site_bytes,
+                  &InterpreterTap::Dispatch, &pushes, &covered);
+  if (gateway.size() > kUnwindEntryAt ||
       std::llabs(static_cast<long long>(AddressOf(gateway_) - interpreter_site)) >= INT32_MAX) {
     VirtualFree(gateway_, 0, MEM_RELEASE);
     gateway_ = nullptr;
@@ -155,6 +206,8 @@ bool InterpreterTap::Install(std::uint64_t interpreter_site,
     return false;
   }
   std::memcpy(gateway_, gateway.data(), gateway.size());
+  WriteUnwind(static_cast<std::uint8_t*>(gateway_), AddressOf(gateway_), pushes,
+              kCallbackRoom, covered, nullptr, kAlignment);
   DWORD old_gateway_protect = 0;
   if (VirtualProtect(gateway_, kGatewaySize, PAGE_EXECUTE_READ,
                      &old_gateway_protect) == FALSE) {
@@ -167,28 +220,36 @@ bool InterpreterTap::Install(std::uint64_t interpreter_site,
   site_ = site;
   callback_ = callback;
   current_.store(this, std::memory_order_release);
-  expected_size_ = expected_size;
   std::memcpy(expected_, expected_site_bytes, expected_size);
+  return true;
+}
 
-  ThreadPause others;
-  const char* problem = "";
-  if (!others.Stop(interpreter_site, expected_size, &problem)) {
-    *error = problem;
-    VirtualFree(gateway_, 0, MEM_RELEASE);
-    gateway_ = nullptr;
+CodeRange InterpreterTap::Replaced() const noexcept {
+  return {AddressOf(site_), kReplacedSize};
+}
+
+bool InterpreterTap::Write(const char** problem) noexcept {
+  // Another mod may have been here since Prepare.
+  if (std::memcmp(site_, expected_, kReplacedSize) != 0) {
+    *problem = "the bytes at the hook site changed before the jump was written";
     return false;
   }
   std::uint8_t replacement[kPatchSize] = {};
-  replacement[0] = 0xe9;
-  const std::uint64_t patch_site = interpreter_site + kPatchOffset;
-  const std::int32_t relative =
-      static_cast<std::int32_t>(AddressOf(gateway_) - (patch_site + 5));
-  std::memcpy(replacement + 1, &relative, sizeof(relative));
+  replacement[0] = 0x90;
+  replacement[1] = 0xe9;
+  const std::uint64_t patch_site = AddressOf(site_);
+  const std::int32_t relative = static_cast<std::int32_t>(
+      AddressOf(gateway_) - (patch_site + kPatchSize));
+  std::memcpy(replacement + 2, &relative, sizeof(relative));
   active_.store(true, std::memory_order_release);
   const bool written =
-      WriteCode(patch_site, replacement, sizeof(replacement), &problem);
+      WriteCode(patch_site, replacement, sizeof(replacement), problem);
   if (!written) active_.store(false, std::memory_order_release);
-  others.Resume();
+  return written;
+}
+
+bool InterpreterTap::Finish(bool written, const char* problem,
+                            std::string* error) {
   if (!written) {
     *error = problem;
     VirtualFree(gateway_, 0, MEM_RELEASE);
@@ -196,6 +257,7 @@ bool InterpreterTap::Install(std::uint64_t interpreter_site,
     return false;
   }
   installed_.store(true, std::memory_order_release);
+  AddUnwind(gateway_, AddressOf(gateway_));
   return true;
 }
 
@@ -205,38 +267,37 @@ bool InterpreterTap::Restore(std::string* error) {
     return false;
   }
   active_.store(false, std::memory_order_release);
-  const std::uint64_t patch_site = AddressOf(site_) + kPatchOffset;
+  const std::uint64_t patch_site = AddressOf(site_);
   const auto* bytes = reinterpret_cast<const std::uint8_t*>(patch_site);
-  if (bytes[0] != 0xe9) {
+  if (bytes[0] != 0x90 || bytes[1] != 0xe9) {
     *error = "interpreter tap site no longer contains our jump; left untouched";
     return false;
   }
   std::int32_t relative = 0;
-  std::memcpy(&relative, bytes + 1, sizeof(relative));
-  if (patch_site + 5 + static_cast<std::int64_t>(relative) != AddressOf(gateway_)) {
+  std::memcpy(&relative, bytes + 2, sizeof(relative));
+  if (patch_site + kPatchSize + static_cast<std::int64_t>(relative) !=
+      AddressOf(gateway_)) {
     *error = "interpreter tap site belongs to another detour; left untouched";
     return false;
   }
   ThreadPause others;
   const char* problem = "";
   const bool taken_out =
-      others.Stop(AddressOf(site_), expected_size_, &problem) &&
-      WriteCode(patch_site, expected_ + kPatchOffset, kPatchSize, &problem);
+      others.Stop(patch_site, kReplacedSize, &problem) &&
+      WriteCode(patch_site, expected_, kPatchSize, &problem);
   others.Resume();
   if (!taken_out) {
     *error = problem;
     return false;
   }
   installed_.store(false, std::memory_order_release);
-  // Whoever is still in the gateway gets the time to leave it.
-  Sleep(250);
+  // Whoever is still in the callback gets the time to leave it.
   for (unsigned attempt = 0; attempt < 1000 && in_flight() != 0; ++attempt) {
     Sleep(1);
   }
-  if (in_flight() == 0) {
-    VirtualFree(gateway_, 0, MEM_RELEASE);
-    gateway_ = nullptr;
-  }
+  // The gateway stays in memory, and known to Windows: nothing counts a thread on
+  // its first or last instructions.
+  gateway_ = nullptr;
   current_.store(nullptr, std::memory_order_release);
   site_ = nullptr;
   return true;

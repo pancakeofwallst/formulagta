@@ -6,6 +6,7 @@ set(race_ai_core_sources
   core/src/corners.cpp
   core/src/curvature.cpp
   core/src/driver_policy.cpp
+  core/src/fun_mode.cpp
   core/src/gellhorn_track.cpp
   core/src/json.cpp
   core/src/live_menu.cpp
@@ -35,6 +36,8 @@ set(race_ai_probe_core_sources
   probe/src/script_registry.cpp
 )
 set(race_ai_probe_sources
+  probe/src/crash_log.cpp
+  probe/src/crash_report.cpp
   probe/src/ingame_menu.cpp
   probe/src/inline_detour.cpp
   probe/src/interpreter_tap.cpp

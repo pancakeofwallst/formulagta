@@ -9,6 +9,11 @@
 
 namespace race_ai::probe {
 
+struct CodeRange {
+  std::uint64_t start = 0;
+  std::size_t length = 0;
+};
+
 // Stops every other thread of the process while a few bytes of code are
 // exchanged. One of those threads may just then hold the lock of the heap, so
 // between Stop and Resume nothing may ask for memory or give any back: whoever
@@ -24,9 +29,14 @@ class ThreadPause final {
   // Fails, with every thread running, if one still stands in the bytes to be
   // exchanged after some tries.
   bool Stop(std::uint64_t start, std::size_t length, const char** error) {
+    const CodeRange range{start, length};
+    return Stop(&range, 1, error);
+  }
+
+  bool Stop(const CodeRange* ranges, std::size_t count, const char** error) {
     for (int attempt = 0; attempt < kTries; ++attempt) {
       if (attempt != 0) Sleep(1);
-      if (TryStop(start, length, error)) return true;
+      if (TryStop(ranges, count, error)) return true;
       Resume();
     }
     return false;
@@ -44,7 +54,7 @@ class ThreadPause final {
   static constexpr std::size_t kMost = 8192;
   static constexpr int kTries = 50;
 
-  bool TryStop(std::uint64_t start, std::size_t length, const char** error) {
+  bool TryStop(const CodeRange* ranges, std::size_t count, const char** error) {
     const DWORD process_id = GetCurrentProcessId();
     const DWORD current_id = GetCurrentThreadId();
     const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
@@ -78,10 +88,13 @@ class ThreadPause final {
       handles_.push_back(thread);
       alignas(16) CONTEXT context{};
       context.ContextFlags = CONTEXT_CONTROL;
-      if (GetThreadContext(thread, &context) != FALSE && context.Rip >= start &&
-          context.Rip - start < length) {
-        *error = "a thread is executing inside the bytes to be replaced";
-        ok = false;
+      if (GetThreadContext(thread, &context) == FALSE) continue;
+      for (std::size_t index = 0; index < count; ++index) {
+        if (context.Rip >= ranges[index].start &&
+            context.Rip - ranges[index].start < ranges[index].length) {
+          *error = "a thread is executing inside the bytes to be replaced";
+          ok = false;
+        }
       }
     }
     CloseHandle(snapshot);

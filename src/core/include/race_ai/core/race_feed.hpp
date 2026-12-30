@@ -30,6 +30,8 @@ inline constexpr std::uint32_t kFinishMarker = 0xEF260B80u;
 
 inline constexpr std::uint32_t kFeedControllerOn = 1u;
 inline constexpr std::uint32_t kFeedCatchUpOff = 2u;
+// Fun mode is on: drivers ahead of the player are slower than they could be.
+inline constexpr std::uint32_t kFeedFunMode = 4u;
 
 // One observation for recognising and learning courses, also the record format
 // of track_recording.bin.

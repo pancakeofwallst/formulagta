@@ -2,7 +2,8 @@
 
     python tools/pack.py build/Release/race_ai.dll
 
-Writes to dist: FormulaGTA-<version>.zip, its .sha256 and notes.md (this version's part of CHANGELOG.md).
+Writes to dist: FormulaGTA-<version>.zip, its .sha256 and notes.md (this version's part of CHANGELOG.md), and as
+FormulaGTA-<version>.pdb the race_ai.pdb beside the DLL, without which nobody can read its places in a crash.log.
 The version comes from src/CMakeLists.txt. With --tag v<version> it stops if the tag is another version.
 """
 import argparse
@@ -86,6 +87,11 @@ def main() -> int:
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     (options.out / f"{archive.name}.sha256").write_text(f"{digest}  {archive.name}\n", "ascii", newline="\n")
     (options.out / "notes.md").write_text(text, "utf-8", newline="\n")
+    symbols = options.dll.with_suffix(".pdb")
+    if symbols.is_file():
+        (options.out / f"FormulaGTA-{release}.pdb").write_bytes(symbols.read_bytes())
+    else:
+        print(f"warning: no {symbols}, so crash logs of this build cannot be read")
     print(f"{archive} ({archive.stat().st_size / 1e6:.1f} MB, {len(files)} files)\nsha256 {digest}")
     return 0
 

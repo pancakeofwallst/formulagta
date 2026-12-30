@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.1.0-rc.1
+
+A release candidate for 1.1.0, for game build 1.0.2.1. New are Fun mode, crash reports and room for other mods. The rest
+fixes what could crash or freeze the game.
+
+- Fun mode, off unless you switch it on: drivers ahead of you ease off until you catch them, those far ahead twice as
+  much, so that you can come back from a crash. Those behind keep the pace of the difficulty. Nobody gets extra speed or
+  grip. Races driven with it are left out when the mod judges whether its drivers are quick enough on a course it
+  learned, and eased corners are left out of what it learns about a car's grip.
+- When the game crashes, the mod writes down what happened and where. At the next start it packs that into one zip and asks
+  whether you want to report it, which opens a filled-in form on GitHub in your browser. The mod itself still sends nothing.
+- When something goes wrong inside a function the mod has hooked, the game's own error handling gets to deal with it again.
+  Before, the game could close although it would have coped.
+- Formula GTA leaves the two places in the game alone that VISE hooks as well, and shares others with mods that were there
+  first. So both should run, whichever loads first. Before, VISE could not run its scripts properly when Formula GTA was
+  first, and Formula GTA did nothing at all when VISE was (#3).
+- The mod now really checks that the game is build 1.0.2.1 and stays off on any other. Before, part of that check never ran.
+- When the mod does not recognize the game, the F12 window says so. Before, it looked as if the mod was working.
+- Closing the game no longer hangs for several seconds because of the mod, and the game no longer crashes when a launcher or
+  mod manager unloads the mod while it runs.
+- An error inside one of the mod's own threads no longer takes the game down with it.
+- Fixed a rare freeze at start-up that could happen when another mod was hooking the game at the same moment. It is now far
+  less likely.
+- Fixed a mistake in how the mod hooks into the game that could have kept it from working in some builds, and a possible
+  crash when Windows refuses to restore memory protection.
+- Fixed: a car could get the gear limits of an earlier car, so that it did not use all its gears or was allowed gears it does
+  not have.
+
 ## 1.0.0-rc.1
 
 The first public version, a release candidate for 1.0.

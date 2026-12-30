@@ -11,12 +11,13 @@ namespace race_ai::menu {
 
 inline constexpr float kPanelW = 760.0f;
 // With the sliders folded out, the tallest it gets.
-inline constexpr float kPanelMaxH = 866.0f;
+inline constexpr float kPanelMaxH = 926.0f;
 
 enum Row : int {
   kRowCatchup = 0,
   kRowPolicy,
   kRowVerstappen,
+  kRowFun,
   kRowDifficulty,
   kRowTweaks,
   kRowPace,
@@ -37,6 +38,8 @@ struct Screen {
   // at every start of the game.
   bool recording = false;
   std::string course;
+  // The mod does nothing, because this is not the game it was made for.
+  bool off = false;
   std::string status;
   bool status_is_error = false;
 };
@@ -68,5 +71,27 @@ class Canvas {
 [[nodiscard]] float PanelHeight(const Screen& screen);
 
 void Draw(const Screen& screen, const char* version, Canvas* canvas);
+
+// The question after a crash, in the same window.
+enum CrashChoice : int {
+  kCrashReport = 0,
+  kCrashNotNow,
+  kCrashNever,
+  kCrashChoiceCount,
+};
+struct CrashScreen {
+  int selected = kCrashReport;
+  std::string what;
+  std::string where;
+  bool ours = false;  // The mod's code was on the way there.
+  std::string file;   // The zip in the folder reports, or empty.
+  bool off = false;   // As on the settings screen.
+  std::string status;
+  bool status_is_error = false;
+};
+[[nodiscard]] float CrashPanelHeight();
+// The choice at this place, or -1.
+[[nodiscard]] int CrashChoiceAt(float x, float y);
+void DrawCrash(const CrashScreen& screen, const char* version, Canvas* canvas);
 
 }  // namespace race_ai::menu

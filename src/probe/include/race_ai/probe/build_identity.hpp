@@ -5,8 +5,10 @@
 
 namespace race_ai::probe {
 
+// The linker gives each build a GUID of its own. The size of the image is no part
+// of this: a launcher may add sections to the game or drop some, and its code and
+// data stay where they are.
 struct BuildIdentity {
-  static constexpr std::uint32_t kImageSize = 0x0B06D000u;
   static constexpr std::uint8_t kCodeViewAge = 1;
   static constexpr std::uint8_t kCodeViewGuid[16] = {
       0xba, 0x12, 0x69, 0x2a, 0x4f, 0xeb, 0x7f, 0x42,

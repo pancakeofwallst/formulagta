@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <thread>
 
@@ -25,6 +26,8 @@ class IngameMenuRuntime final {
   void SetDefaults(const race_ai::core::LiveMenuConfig& defaults);
   // Which course is being raced and who is driving it.
   void SetCourseStatus(const std::string& status);
+  // The mod does nothing, because this is not the game it was made for.
+  void SetOff(bool off) noexcept { off_.store(off, std::memory_order_release); }
 
   // The player wants races recorded for a problem report. Off at every start.
   [[nodiscard]] bool report_wanted() const noexcept {
@@ -35,6 +38,13 @@ class IngameMenuRuntime final {
   // How it stands with that, for the line at the bottom.
   void SetReportStatus(const std::string& status, bool failed);
 
+  // The game crashed last time: asks, once its picture is there, whether the
+  // player wants to report it. `log` is what was written down, `zip` the file
+  // for the report, or empty.
+  void AskAboutCrash(const std::string& log, const std::filesystem::path& zip);
+  // With this file beside the settings nobody is asked.
+  static constexpr wchar_t kDoNotAsk[] = L"no_crash_question.flag";
+
   // Starts and stops the screen's thread. Not from DllMain.
   bool Start(HMODULE module, std::string* error);
   void Stop();
@@ -42,6 +52,10 @@ class IngameMenuRuntime final {
   // Its thread is up and listens for the key.
   [[nodiscard]] bool ready() const noexcept {
     return ready_.load(std::memory_order_acquire);
+  }
+  // It ended because something went wrong. There is no screen until a restart.
+  [[nodiscard]] bool failed() const noexcept {
+    return failed_.load(std::memory_order_acquire);
   }
   [[nodiscard]] bool started() const noexcept { return thread_.joinable(); }
   [[nodiscard]] bool open() const noexcept {
@@ -68,13 +82,18 @@ class IngameMenuRuntime final {
   std::wstring storage_path_;
   std::string report_status_;
   bool report_failed_ = false;
+  std::string crash_log_;
+  std::filesystem::path crash_zip_;
 
   HMODULE module_ = nullptr;
   std::thread thread_;
   HANDLE stop_event_ = nullptr;
   std::atomic<bool> ready_{false};
+  std::atomic<bool> failed_{false};
   std::atomic<bool> open_{false};
   std::atomic<std::uint64_t> saves_{0};
   std::atomic<bool> report_wanted_{false};
   std::atomic<std::uint64_t> report_news_{0};
+  std::atomic<bool> crash_waiting_{false};
+  std::atomic<bool> off_{false};
 };
