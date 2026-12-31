@@ -1,4 +1,4 @@
-[https://www.youtube.com/watch?v=QegHkOcHlJc](https://www.youtube.com/watch?v=QegHkOcHlJc)
+[![Watch a demo of Formula GTA](https://img.youtube.com/vi/QegHkOcHlJc/maxresdefault.jpg)](https://www.youtube.com/watch?v=QegHkOcHlJc)
 
 # Formula GTA
 
