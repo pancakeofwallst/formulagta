@@ -1,4 +1,5 @@
 #include "interpreter_tap.hpp"
+#include "crash_log.hpp"
 #include "gateway_unwind.hpp"
 #include "thread_pause.hpp"
 
@@ -266,6 +267,7 @@ bool InterpreterTap::Write(const char** problem) noexcept {
   const bool written =
       WriteCode(patch_site, replacement, sizeof(replacement), problem);
   if (!written) active_.store(false, std::memory_order_release);
+  if (written) race_ai::crash::OwnCode(gateway_, kGatewaySize);
   return written;
 }
 

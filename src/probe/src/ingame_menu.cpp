@@ -337,7 +337,6 @@ struct IngameMenuRuntime::Window {
     const race_ai::crash::Facts facts = CrashFacts();
     crash.what = facts.what;
     crash.where = facts.where;
-    crash.ours = facts.ours;
     crash.file = CrashZip().filename().string();
     TellOff();
     answers_from = GetTickCount64() + kNoAnswerMs;

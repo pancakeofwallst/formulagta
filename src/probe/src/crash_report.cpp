@@ -87,6 +87,9 @@ Facts ReadLog(const std::string& text) {
 }
 
 std::string IssueUrl(const Facts& facts, const std::string& file) {
+  // Presence on the crash stack is the only evidence the writer can check.
+  // Without it there is no report to blame the mod for.
+  if (!facts.ours) return {};
   const std::string race = Short(facts.race, 100);
   std::string url = kForm;
   url += "&title=" + Encoded(Short("Crash: " + facts.what + " in " + facts.where, 140));
@@ -111,7 +114,7 @@ std::string IssueUrl(const Facts& facts, const std::string& file) {
 }
 
 void Opener::Start(const std::string& url, const std::filesystem::path& file) {
-  if (busy_.load(std::memory_order_acquire)) return;
+  if (url.empty() || busy_.load(std::memory_order_acquire)) return;
   Stop();
   opened_ = false;
   told_ = false;

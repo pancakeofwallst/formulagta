@@ -23,6 +23,8 @@ constexpr DWORD kPatienceMs = 5000;
 constexpr int kMostFrames = 48;
 constexpr int kMostSteps = 4096;
 constexpr DWORD kGaveUp = 0x40000015;  // STATUS_FATAL_APP_EXIT
+constexpr std::size_t kMostOwnedRanges = 128;
+constexpr std::uint64_t kClaiming = ~std::uint64_t{0};
 
 // NtQueryVirtualMemory, which tells what file an address belongs to without
 // the lock that GetModuleFileName takes.
@@ -44,6 +46,10 @@ char g_version[64] = {};
 char g_windows[48] = {};
 char g_others[1024] = {};
 std::array<std::atomic<char>, 96> g_race{};
+// Gateways are executable allocations without a module. Each is published by
+// putting its end in place first, then its start with release ordering.
+std::array<std::atomic<std::uint64_t>, kMostOwnedRanges> g_owned_begin{};
+std::array<std::atomic<std::uint64_t>, kMostOwnedRanges> g_owned_end{};
 std::atomic<bool> g_game_known{false};
 std::atomic<LPTOP_LEVEL_EXCEPTION_FILTER> g_next{nullptr};
 std::atomic<DWORD> g_crashed_thread{0};
@@ -97,8 +103,22 @@ class Paper {
 struct Spot {
   std::uint64_t base = 0;  // of its module, or zero when it is in none
   bool code = false;
+  bool owned = false;
   char name[64] = {};
 };
+
+bool Owned(std::uint64_t address) noexcept {
+  for (std::size_t i = 0; i < g_owned_begin.size(); ++i) {
+    const std::uint64_t begin =
+        g_owned_begin[i].load(std::memory_order_acquire);
+    if (begin == 0 || begin == kClaiming) continue;
+    if (address >= begin &&
+        address < g_owned_end[i].load(std::memory_order_relaxed)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 bool Peek(std::uint64_t address, void* out, std::size_t bytes) {
   SIZE_T copied = 0;
@@ -119,6 +139,7 @@ Spot Find(std::uint64_t address) {
   spot.code = (info.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ |
                                PAGE_EXECUTE_READWRITE |
                                PAGE_EXECUTE_WRITECOPY)) != 0;
+  spot.owned = spot.code && Owned(address);
   if (info.Type != MEM_IMAGE) return spot;
   spot.base = reinterpret_cast<std::uint64_t>(info.AllocationBase);
   struct {
@@ -212,7 +233,12 @@ bool WriteStack(Paper* paper, CONTEXT* at, std::array<Module, 24>* modules) {
       Place(paper, at->Rip, spot);
       paper->Line();
       ++shown;
-      ours = ours || spot.base == reinterpret_cast<std::uint64_t>(g_module);
+      // A scanned word below an incomplete stack can point into this DLL
+      // without ever having been a return address. Only frames that the
+      // unwinder confirms count as the mod being on the crash stack.
+      ours = ours ||
+             (sure && (spot.base == reinterpret_cast<std::uint64_t>(g_module) ||
+                       spot.owned));
       for (Module& module : *modules) {
         if (spot.base == 0 || module.base == spot.base) break;
         if (module.base != 0) continue;
@@ -452,6 +478,24 @@ void CloseFile() {
 }
 
 }  // namespace
+
+void OwnCode(void* address, std::size_t size) noexcept {
+  if (address == nullptr || size == 0) return;
+  const std::uint64_t begin = reinterpret_cast<std::uint64_t>(address);
+  const std::uint64_t end = begin + size;
+  if (end < begin) return;
+  for (std::size_t i = 0; i < g_owned_begin.size(); ++i) {
+    std::uint64_t empty = 0;
+    if (!g_owned_begin[i].compare_exchange_strong(
+            empty, kClaiming, std::memory_order_acq_rel,
+            std::memory_order_relaxed)) {
+      continue;
+    }
+    g_owned_end[i].store(end, std::memory_order_relaxed);
+    g_owned_begin[i].store(begin, std::memory_order_release);
+    return;
+  }
+}
 
 bool Install(const std::filesystem::path& folder, HMODULE module,
              const char* version) {

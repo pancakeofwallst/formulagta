@@ -1,6 +1,7 @@
 #include "problem_report.hpp"
 
 #include "crash_log.hpp"
+#include "crash_report.hpp"
 #include "report_zip.hpp"
 
 #include <windows.h>
@@ -91,7 +92,17 @@ Unfinished KeepUnfinished(const fs::path& data) {
     file.read(left.crash.data(),
               static_cast<std::streamsize>(left.crash.size()));
     left.crash.resize(static_cast<std::size_t>(file.gcount()));
-    left.any = true;
+    // Windows will not delete the file while this handle keeps it open.
+    file.close();
+    // A crash elsewhere in the process is neither the mod's report to make nor
+    // something to attach to an unrelated recording. Old logs are read the
+    // same way, so a report that rc.1 already offered cannot come back.
+    if (crash::ReadLog(left.crash).ours) {
+      left.any = true;
+    } else {
+      left.crash.clear();
+      fs::remove(folder / crash::kFileName, error);
+    }
   }
   for (const char* name : kRecorded) {
     left.any = fs::exists(folder / name, error) || left.any;
@@ -108,7 +119,14 @@ Result Pack(const fs::path& data, const std::string& version,
   const fs::path folder = RecordingFolder(data);
   std::error_code error;
   const fs::path crash_log = folder / crash::kFileName;
-  const bool crashed = fs::exists(crash_log, error);
+  bool crashed = fs::exists(crash_log, error);
+  if (crashed) {
+    std::string log(kLongestCrashLog, '\0');
+    std::ifstream file(crash_log, std::ios::binary);
+    file.read(log.data(), static_cast<std::streamsize>(log.size()));
+    log.resize(static_cast<std::size_t>(file.gcount()));
+    crashed = crash::ReadLog(log).ours;
+  }
   bool recorded = false;
   for (const char* name : kRecorded) {
     recorded = fs::exists(folder / name, error) || recorded;
@@ -118,7 +136,7 @@ Result Pack(const fs::path& data, const std::string& version,
                      {},
                      crashed ? AboutCrash(version, stamp, recorded)
                              : About(version, stamp)});
-  entries.push_back({"race_ai/crash.log", crash_log, {}});
+  if (crashed) entries.push_back({"race_ai/crash.log", crash_log, {}});
   for (const char* name : kRecorded) {
     entries.push_back({std::string("race_ai/") + name, folder / name, {}});
   }

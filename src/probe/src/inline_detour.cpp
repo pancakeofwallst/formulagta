@@ -1,4 +1,5 @@
 #include "inline_detour.hpp"
+#include "crash_log.hpp"
 #include "gateway_unwind.hpp"
 #include "thread_pause.hpp"
 
@@ -414,6 +415,7 @@ bool InlineDetour::Write(const char** problem) noexcept {
   const bool written = WriteProtected(site_address, replacement.data(),
                                       patch_size_, problem);
   if (!written) active_.store(false, std::memory_order_release);
+  if (written) race_ai::crash::OwnCode(gateway_, kGatewaySize);
   return written;
 }
 

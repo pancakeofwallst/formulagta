@@ -58,11 +58,13 @@ more careful around you.
 IF SOMETHING IS WRONG
 - F12 does nothing: check that race_ai.dll is in the mods folder of the launcher
   you started, and in VODKA under Mods that it is switched on.
-- The game crashed: start it again. The mod asks whether you want to report it,
-  and if you do, opens a filled-in form on GitHub in your browser and the folder
-  with the crash file, race_ai/reports. Drag the newest formula-gta-crash zip into
-  the form and submit it. After "Don't ask again", delete
-  race_ai/no_crash_question.flag to be asked again.
+- The game crashed while the mod was running: start it again. The mod asks
+  whether you want to report it, and if you do, opens a filled-in form on GitHub
+  in your browser and the folder with the crash file, race_ai/reports. Drag the
+  newest formula-gta-crash zip into the form and submit it. Crashes in the game,
+  a driver or another mod that do not involve Formula GTA are not offered for
+  reporting. After "Don't ask again", delete race_ai/no_crash_question.flag to
+  be asked again.
 - To report a problem in a race: press F12, switch on "Record for a problem
   report", race until it happens, and switch it off again. That puts one zip into
   the folder race_ai/reports. Attach it to your report at
@@ -80,10 +82,10 @@ The mod never goes online and sends nothing. It only opens your browser when you
 choose to report a crash. In its folder race_ai it keeps your settings, the grip
 and pace it measured for cars, courses it learned, and probe.log, a short log of
 the last start. Races are recorded only while you have switched on "Record for a
-problem report": where the cars were and what their drivers did. After a crash it
-keeps what crashed and where in which program file, the processor's registers,
-your version of Windows and the file names of other mods. Nothing of it holds your
-name, accounts, save or folder names.
+problem report": where the cars were and what their drivers did. After a crash
+involving the mod it keeps what crashed and where in which program file, the
+processor's registers, your version of Windows and the file names of other mods.
+Nothing of it holds your name, accounts, save or folder names.
 
 
 Credits: worldsmith by worldsmithh, whose public work showed how to reach the

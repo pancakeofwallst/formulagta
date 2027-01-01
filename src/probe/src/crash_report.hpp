@@ -16,7 +16,7 @@ struct Facts {
   std::string where;
   std::string race;
   std::string others;
-  bool ours = false;  // The mod's code was on the way there.
+  bool ours = false;  // The unwinder confirmed the mod or a gateway was on the stack.
   std::vector<std::string> stack;
 };
 [[nodiscard]] Facts ReadLog(const std::string& text);

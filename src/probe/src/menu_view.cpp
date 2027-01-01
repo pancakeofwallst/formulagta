@@ -488,10 +488,8 @@ void DrawCrash(const CrashScreen& screen, const char* version, Canvas* canvas) {
   canvas->Text(screen.what.c_str(), kLeft, 128.0f, 17.0f, kMuted, 0, false);
   canvas->Text(("in " + screen.where).c_str(), kLeft, 150.0f, 17.0f, kMuted, 0,
                false);
-  canvas->Text(screen.ours
-                   ? "The mod was involved, so a report would help us fix it."
-                   : "It was not in the mod's own code, but the mod may still be the cause.",
-               kLeft, 184.0f, 18.0f, screen.ours ? kAccent : kText, 0, false);
+  canvas->Text("The mod was involved, so a report would help us fix it.", kLeft,
+               184.0f, 18.0f, kAccent, 0, false);
   const char* const lines[] = {
       "Reporting opens a form on GitHub in your browser, already filled in, and the",
       "folder with the crash file. Drag that file into the form and submit it there.",

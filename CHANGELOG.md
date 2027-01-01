@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Crash reports are offered only when the unwinder finds Formula GTA or one of its hook gateways on the crashing stack.
+  Crashes in the game, a graphics driver or another mod no longer produce a formula-gta-crash zip or a filled-in GitHub
+  form. The log is still written during the crashed process, then discarded at the next start. A crash that corrupted the
+  game earlier and surfaced later without the mod on the stack cannot be identified this way.
+
 ## 1.1.0-rc.1
 
 A release candidate for 1.1.0, for game build 1.0.2.1. New are Fun mode, crash reports and room for other mods. The rest

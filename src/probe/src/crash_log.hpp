@@ -2,6 +2,7 @@
 
 #include <windows.h>
 
+#include <cstddef>
 #include <filesystem>
 #include <string>
 
@@ -26,5 +27,9 @@ void AtExit() noexcept;
 // What was going on, to be written down with the crash.
 void SetRace(const std::string& text) noexcept;
 void SetGameKnown(bool known) noexcept;
+
+// Executable memory made by the mod, such as a hook gateway. A fault there is
+// in code that belongs to the mod, although it is not inside its DLL.
+void OwnCode(void* address, std::size_t size) noexcept;
 
 }  // namespace race_ai::crash

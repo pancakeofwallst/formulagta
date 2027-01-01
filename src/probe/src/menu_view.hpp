@@ -83,7 +83,6 @@ struct CrashScreen {
   int selected = kCrashReport;
   std::string what;
   std::string where;
-  bool ours = false;  // The mod's code was on the way there.
   std::string file;   // The zip in the folder reports, or empty.
   bool off = false;   // As on the settings screen.
   std::string status;
