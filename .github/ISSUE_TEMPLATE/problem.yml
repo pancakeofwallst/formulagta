@@ -31,7 +31,6 @@ body:
     attributes:
       label: Crash file or recording
       description: >-
-        If Formula GTA offers a crash report after you start the game again, drag the matching formula-gta-crash zip from
-        race_ai/reports in your mods folder in here. For a suspected mod problem that did not produce one, press F12, switch on
-        "Record for a problem report", race until it happens and switch it off again. Then drag the formula-gta-report zip from
+        After a crash, drag the newest formula-gta-crash zip from race_ai/reports in your mods folder in here. For anything else,
+        press F12, switch on "Record for a problem report", race until it happens and switch it off again. Then drag the zip from
         race_ai/reports in here. If F12 does not work, use race_ai/probe.log instead.

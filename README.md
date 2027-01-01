@@ -45,10 +45,7 @@ Now, for Claude's summary of our release:
 - **[Fun mode](#fun-mode)**, a new switch in the F12 window. Drivers ahead of you ease off until you catch them, and those far
   ahead ease off most. The field stays closer together, and a crash no longer has to end your race. Nobody gets extra speed or
   grip, and it stays off until you switch it on.
-- **Crash reports.** When the game crashes while running the mod's code, the mod writes down what went wrong. At the next start
-  it asks whether you want to report it, and if you do, opens a filled-in form on GitHub and the folder with the file to attach.
-  Crashes in the game, a driver or another mod that do not involve Formula GTA are not offered for reporting. The mod itself
-  still sends nothing. [More about it](#something-wrong)
+- **Crash reports.** Formula GTA now only prompts you to report a crash when it is causally related to the mod.
 - **Fewer crashes and freezes.** Closing the game no longer hangs because of the mod, an error inside the mod no longer takes the
   game down, and a rare freeze at start-up has become far less likely. The [changelog](CHANGELOG.md) lists every fix.
 - **It says when it is off.** On a game build that the mod does not know it stays off, and the F12 window now says so.
@@ -210,12 +207,10 @@ These have a practised line:
 
 ## Something wrong?
 
-**If the game crashed while running Formula GTA's code,** start it again. The mod asks whether you want to report it. If you
-do, it opens a filled-in form on GitHub in your browser and the folder with the crash file: drag the file into the form, say
-what you were doing, and submit it. If nothing asks, the mod was not on the crashing stack, or the crash left no complete
-stack to read. It does not offer crashes that Windows, a driver, the game alone or another mod caused. If you still think
-Formula GTA led to it, [open an issue](https://github.com/pancakeofwallst/formulagta/issues/new/choose) and describe what you
-were doing. A recording made with the switch below can still be attached.
+**If the game crashed,** start it again. The mod asks whether you want to report it. If you do, it opens a filled-in form on
+GitHub in your browser and the folder with the crash file: drag the file into the form, say what you were doing, and submit
+it. If nothing asks, the newest `formula-gta-crash` zip in `race_ai/reports` is the file to attach. Some crashes leave none,
+for example when Windows or another program closes the game.
 
 **For anything else,** [open an issue](https://github.com/pancakeofwallst/formulagta/issues/new/choose) and say which launcher,
 which race and which car. A recording helps most:
@@ -231,8 +226,7 @@ is written anew at each start, so copy it before you start the game again.
 records races only while that switch is on: where the cars were and what their drivers did, with your settings for the mod.
 A crash file holds what crashed and where in which program file, what the processor was working with (its registers), your
 version of Windows, the file names of other mods beside this one, your settings for the mod and its start-up log, but no copy
-of the game's memory. Your name, accounts, save and folder names are in neither. What you submit on GitHub is public. A crash
-stack shows that the mod was involved; it cannot rule out a problem that corrupted the game earlier and surfaced elsewhere.
+of the game's memory. Your name, accounts, save and folder names are in neither. What you submit on GitHub is public.
 
 | Problem | Try this |
 | --- | --- |
