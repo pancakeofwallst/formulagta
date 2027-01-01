@@ -18,3 +18,13 @@ There is no separate setting yet. This change does not reimplement the wake, ove
 its strength, add dirty air, or change engine power, drag or downforce. Testing and
 tuning should measure Rockstar's mechanism as enabled by this switch before deciding
 what, if anything, the mod should replace.
+
+## Measurement logging
+
+With `keepLogs` enabled, `stock_slipstream.log` samples every controlled car and the
+manual player's car four times a second. Each record contains the game-list vehicle and
+script identifier, the `players` flag, model, and `CVehicleECS_C01` offsets `+0x480`,
+`+0x484`, `+0x488` and `+0x220`. The latter includes the active and extended slipstream
+bits. The player's vehicle is found from the current `GET_VEHICLE_PED_IS_USING` reading
+and matched to the game's nearby-vehicle list. Setting `recordWheelData` as well saves the
+same player car through the raw `wheel_data.bin` writer with `players=1`.

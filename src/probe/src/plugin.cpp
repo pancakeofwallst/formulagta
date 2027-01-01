@@ -3099,6 +3099,34 @@ CarPhysics ReadCarPhysics(std::uint64_t vehicle) noexcept {
   return physics;
 }
 
+// The stock slipstream state kept in CVehicleECS_C01. The game updates it at
+// 0x03D53F00 and reads it through 0x05CA140. Reading these values makes wake
+// samples direct observations instead of guesses from car positions.
+struct StockSlipstreamState {
+  bool known = false;
+  float wake = 0.0f;   // +0x480, capped at 0.2 by the game
+  float aux = 0.0f;    // +0x484
+  float timer = 0.0f;  // +0x488, capped at 10 seconds
+  std::uint32_t flags = 0;
+};
+
+StockSlipstreamState ReadStockSlipstreamState(std::uint64_t vehicle) noexcept {
+  StockSlipstreamState state;
+  const std::uint64_t record = FindCarPart(vehicle, kPhysicsPart);
+  if (record == 0 ||
+      !CopyLive(record + 0x220, &state.flags, sizeof(state.flags)) ||
+      !CopyLive(record + 0x480, &state.wake, sizeof(state.wake)) ||
+      !CopyLive(record + 0x484, &state.aux, sizeof(state.aux)) ||
+      !CopyLive(record + 0x488, &state.timer, sizeof(state.timer))) {
+    return state;
+  }
+  state.known = std::isfinite(state.wake) && std::isfinite(state.aux) &&
+                std::isfinite(state.timer) && state.wake >= 0.0f &&
+                state.wake <= 1.0f && state.timer >= 0.0f &&
+                state.timer <= 60.0f;
+  return state;
+}
+
 // Asks the game to keep simulating this car fully, as its race script does, or
 // takes that back. Call it only from the game's own update of the car.
 void AskForFullPhysics(std::uint64_t vehicle, bool keep) noexcept {
@@ -3643,6 +3671,25 @@ class VehicleWatch final {
   // Vehicles found the last time, and looks at a list that made no sense.
   [[nodiscard]] std::uint32_t found() const noexcept { return found_; }
   [[nodiscard]] std::uint32_t failed() const noexcept { return failed_; }
+
+  // The game-list vehicle nearest the player's script-reported position. The
+  // list supplies the real CVehicle address needed by FindCarPart.
+  [[nodiscard]] std::uint64_t VehicleNear(double x, double y) noexcept {
+    if (busy_.test_and_set(std::memory_order_acquire)) return 0;
+    std::uint64_t vehicle = 0;
+    double best = 5.0;
+    for (std::size_t index = 0; index < found_ && index < vehicles_.size();
+         ++index) {
+      const double distance =
+          std::hypot(vehicles_[index].x - x, vehicles_[index].y - y);
+      if (distance < best) {
+        best = distance;
+        vehicle = vehicles_[index].id;
+      }
+    }
+    busy_.clear(std::memory_order_release);
+    return vehicle;
+  }
 
  private:
   std::size_t Read(std::uint64_t base, double x, double y, double x2,
@@ -4711,6 +4758,27 @@ class LogFile final {
   bool unhurried_ = false;
   std::uint64_t bytes_ = 0;
 };
+
+void LogStockSlipstream(LogFile* log, std::uint64_t vehicle, std::uint64_t qpc,
+                        std::uint64_t game_identifier, bool player) noexcept {
+  if (log == nullptr || vehicle == 0) return;
+  const StockSlipstreamState state = ReadStockSlipstreamState(vehicle);
+  if (!state.known) return;
+  char line[320];
+  std::snprintf(
+      line, sizeof(line),
+      "stock_slipstream_state qpc=%llu vehicle=0x%llX game_id=0x%llX "
+      "players=%u model=%08X wake480=%.6f aux484=%.6f timer488=%.4f "
+      "flags220=0x%08X active21=%u long27=%u",
+      static_cast<unsigned long long>(qpc),
+      static_cast<unsigned long long>(vehicle),
+      static_cast<unsigned long long>(game_identifier), player ? 1u : 0u,
+      ReadCarModel(vehicle), static_cast<double>(state.wake),
+      static_cast<double>(state.aux), static_cast<double>(state.timer),
+      state.flags, (state.flags & 0x00200000u) != 0 ? 1u : 0u,
+      (state.flags & 0x02000000u) != 0 ? 1u : 0u);
+  log->Line(line);
+}
 
 // Reads the running game's memory without being able to disturb it.
 std::size_t CopyGameMemory(std::uint64_t address, void* out,
@@ -6113,6 +6181,19 @@ DWORD RunWorker() {
   log.Line(mode_a_control_log_ok
                ? "mode_a_control_log_open=true sample_hz=4"
                : "mode_a_control_log_open=false");
+  LogFile stock_slipstream_log;
+  const bool stock_slipstream_log_ok =
+      keep_logs && stock_slipstream_log.Open(
+                       data_directory + L"\\stock_slipstream.log");
+  if (stock_slipstream_log_ok) {
+    stock_slipstream_log.Line(
+        "stock_slipstream_state_log_open=true sample_hz=4 "
+        "fields=qpc,vehicle,game_id,players,model,wake480,aux484,timer488,"
+        "flags220,active21,long27");
+  }
+  log.Line(stock_slipstream_log_ok
+               ? "stock_slipstream_state_log_open=true sample_hz=4"
+               : "stock_slipstream_state_log_open=false");
 
   race_ai::core::RaceDirectorOptions director_options;
   director_options.directory = std::filesystem::path(data_directory) / L"tracks";
@@ -6596,8 +6677,6 @@ DWORD RunWorker() {
   std::uint64_t game_drivers_held_logged = 0;
   std::uint64_t sight_logged = 0;
   std::uint64_t calm_sides_logged = 0;
-  std::uint64_t players_vehicle = 0;
-  std::uint32_t players_entity = 0;
   UsualPaceFile usual_pace_file(data_directory + L"\\usual_pace.bin");
   ULONGLONG next_pace_save = GetTickCount64() + 20000u;
   const std::filesystem::path grip_path =
@@ -7825,30 +7904,48 @@ DWORD RunWorker() {
                        ? "wheel_data_open=true format=RAIWHL02"
                        : "wheel_data_open=false");
         }
-        if (keep_logs && track_config.record_wheel_data) {
+        if (stock_slipstream_log_ok ||
+            (keep_logs && track_config.record_wheel_data)) {
           std::array<ModeAControlSnapshot, 64> cars{};
           const std::size_t cars_seen =
               g_mode_a_control.Snapshots(
                   cars.data(), cars.size(),
                   poll_qpc > tsc_hz ? poll_qpc - tsc_hz : 0);
-          const std::uint64_t players = g_track_guide.PlayersVehicle();
+          race_ai::core::PlayerVehicleState player_state;
+          std::uint64_t player_game_id = 0;
+          std::uint64_t player_vehicle = 0;
+          if (g_native_trace.player().At(poll_qpc, hz, &player_state)) {
+            player_game_id =
+                g_native_trace.player().VehicleAt(poll_qpc, hz);
+            // The script identifier and the game-list CVehicle address are two
+            // different namespaces. The nearby-vehicle list supplies the real
+            // address for the manual player, which the guide never controls.
+            player_vehicle =
+                g_vehicle_watch.VehicleNear(player_state.x, player_state.y);
+          }
+          if (player_vehicle == 0) {
+            player_vehicle = g_track_guide.PlayersVehicle();
+          }
           for (std::size_t index = 0; index < cars_seen; ++index) {
-            if (cars[index].vehicle != 0 && cars[index].vehicle != players &&
+            if (cars[index].vehicle != 0 &&
+                cars[index].vehicle != player_vehicle &&
                 poll_qpc < cars[index].qpc + tsc_hz) {
-              wheel_data->Save(cars[index].vehicle, false, weather, poll_qpc);
+              if (wheel_data) {
+                wheel_data->Save(cars[index].vehicle, false, weather, poll_qpc);
+              }
+              if (stock_slipstream_log_ok) {
+                LogStockSlipstream(&stock_slipstream_log, cars[index].vehicle,
+                                   poll_qpc, 0, false);
+              }
             }
           }
-          // After the start nothing says that the player's car is still there,
-          // except that its memory still holds the same car.
-          std::uint32_t entity = 0;
-          if (players != 0 &&
-              CopyLive(players + 0x9c, &entity, sizeof(entity))) {
-            if (players != players_vehicle) {
-              players_vehicle = players;
-              players_entity = entity;
+          if (player_vehicle != 0) {
+            if (wheel_data) {
+              wheel_data->Save(player_vehicle, true, weather, poll_qpc);
             }
-            if (entity == players_entity) {
-              wheel_data->Save(players, true, weather, poll_qpc);
+            if (stock_slipstream_log_ok) {
+              LogStockSlipstream(&stock_slipstream_log, player_vehicle,
+                                 poll_qpc, player_game_id, true);
             }
           }
         }

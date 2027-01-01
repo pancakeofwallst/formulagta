@@ -141,6 +141,20 @@ class PlayerVehicleTracker {
     return true;
   }
 
+  // The game's identifier for the vehicle the player is using, when both its
+  // position and velocity readings are current. Zero while on foot or stale.
+  [[nodiscard]] std::uint64_t VehicleAt(std::uint64_t qpc,
+                                        double ticks_per_sec) const noexcept {
+    if (!(ticks_per_sec > 1.0)) return 0;
+    Lock lock(flag_);
+    if (vehicle_ == 0 || position_qpc_ == 0 || velocity_qpc_ == 0 ||
+        std::abs(Age(qpc, position_qpc_, ticks_per_sec)) > kMaximumAgeSec ||
+        std::abs(Age(qpc, velocity_qpc_, ticks_per_sec)) > kMaximumAgeSec) {
+      return 0;
+    }
+    return vehicle_;
+  }
+
  private:
   class Lock {
    public:
