@@ -13,7 +13,10 @@
 // The F12 settings screen: a small window of our own above the game's, so it
 // needs no other mod and touches neither the game nor its graphics. It owns
 // only the screen, its keys and saving; applying the settings remains in
-// WorkerMain so there is one configuration authority.
+// WorkerMain so there is one configuration authority. 1.1.1-rc.1 keeps F12
+// from leaking to CNF 2.0's overlay, which made the menu feel unresponsive
+// there; the update is confirmed working in the full game with Scarlett
+// Doppler's cnf-loader for CNF 2.0.
 class IngameMenuRuntime final {
  public:
   IngameMenuRuntime() = default;
@@ -53,6 +56,11 @@ class IngameMenuRuntime final {
   [[nodiscard]] bool ready() const noexcept {
     return ready_.load(std::memory_order_acquire);
   }
+  // The keyboard hook is installed; without it the window-message fallback
+  // still works while the overlay owns the foreground.
+  [[nodiscard]] bool hook_installed() const noexcept {
+    return hook_installed_.load(std::memory_order_acquire);
+  }
   // It ended because something went wrong. There is no screen until a restart.
   [[nodiscard]] bool failed() const noexcept {
     return failed_.load(std::memory_order_acquire);
@@ -89,6 +97,7 @@ class IngameMenuRuntime final {
   std::thread thread_;
   HANDLE stop_event_ = nullptr;
   std::atomic<bool> ready_{false};
+  std::atomic<bool> hook_installed_{false};
   std::atomic<bool> failed_{false};
   std::atomic<bool> open_{false};
   std::atomic<std::uint64_t> saves_{0};

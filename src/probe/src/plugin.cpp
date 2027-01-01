@@ -6848,7 +6848,10 @@ DWORD RunWorker() {
     if (g_ingame_menu.started()) {
       if (!overlay_script_running_logged && g_ingame_menu.ready()) {
         overlay_script_running_logged = true;
-        log.Line("settings_screen_ready key=F12");
+        const std::string line =
+            std::string("settings_screen_ready key=F12 hook=") +
+            (g_ingame_menu.hook_installed() ? "true" : "false");
+        log.Line(line.c_str());
       }
       if (!overlay_lost_logged && g_ingame_menu.failed()) {
         overlay_lost_logged = true;

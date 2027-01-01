@@ -35,23 +35,20 @@ Now, for Claude's summary of our release:
 [What's new](#whats-new) · [Install](#install) · [Launchers](#launchers) · [Settings](#settings) · [Courses](#courses) · [Known limits](#known-limits) · [Report a problem](#something-wrong)
 
 > [!NOTE]
-> This is a **release candidate** for 1.1.0, for game build **1.0.2.1**. It runs in [ten launchers](#launchers). It has been raced
+> This is a **release candidate** for 1.1.1, for game build **1.0.2.1**. It runs in [eleven launchers](#launchers). It has been raced
 > a lot, but only on one PC so far. If it misbehaves on yours, please [say so](#something-wrong).
 
 ## What's new
 
-**In 1.1.0-rc.2:**
+**In 1.1.1-rc.1:**
 
-- **[Fun mode](#fun-mode)**, a new switch in the F12 window. Drivers ahead of you ease off until you catch them, and those far
-  ahead ease off most. The field stays closer together, and a crash no longer has to end your race. Nobody gets extra speed or
-  grip, and it stays off until you switch it on.
-- **Crash reports.** Formula GTA now only prompts you to report a crash when it is causally related to the mod.
-- **Fewer crashes and freezes.** Closing the game no longer hangs because of the mod, an error inside the mod no longer takes the
-  game down, and a rare freeze at start-up has become far less likely. The [changelog](CHANGELOG.md) lists every fix.
-- **It says when it is off.** On a game build that the mod does not know it stays off, and the F12 window now says so.
-- **Room for other mods.** Formula GTA and VISE got in each other's way, because both hooked the same places in the game. Now they
-  should run together, whichever loads first. That was tested outside the game so far: if you use both, please
-  [say how it went](https://github.com/pancakeofwallst/formulagta/issues/3).
+- **Menu responsiveness in the new CNF 2.0 build.** F12 is now captured by Formula GTA from startup, including while its
+  settings window is hidden. Before, the press could reach CNF or the game as well, making the menu lose responsiveness just
+  after it was closed. Focus also returns to the settings window if CNF is still handing it back from its own overlay.
+- **Confirmed with cnf-loader for CNF 2.0.** This candidate was tested with
+  [cnf-loader](https://github.com/scarlettdoppler/cnf-loader), Scarlett Doppler's mod loader for CNF 2.0, in the full game:
+  the menu opens on the first F12, arrow keys and the mouse change settings, saves take effect, and F12 or Esc closes it
+  reliably.
 
 To update, copy the new files over the old ones. Your settings and what the drivers have learned stay. All versions
 are in the [changelog](CHANGELOG.md).
@@ -107,6 +104,7 @@ The same files work in all of these, in limited testing so far. You can paste a 
 
 | Launcher | Its mods folder | Tested |
 | --- | --- | --- |
+| CNF 2.0 with [cnf-loader](https://github.com/scarlettdoppler/cnf-loader) | `%LOCALAPPDATA%\cnf-ee424ca0e9\bin\mods` | Confirmed in the full game with 1.1.1-rc.1 |
 | VODKA | Mods > Folders > "Open folder" in the launcher | Raced, works as expected |
 | Larp More Better (LMB) | `%LOCALAPPDATA%\larp\mods` | Raced, works as expected |
 | LarpCity | `%LOCALAPPDATA%\larp\mods`, the same folder as LMB | Raced, works as expected |

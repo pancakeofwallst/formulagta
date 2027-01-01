@@ -47,6 +47,11 @@ Changes count at once, also in the middle of a race.
 
 
 WHERE IT WORKS
+Launchers: confirmed working in the full game with CNF 2.0 using cnf-loader,
+Scarlett Doppler's mod loader for CNF 2.0:
+https://github.com/scarlettdoppler/cnf-loader
+Formula GTA 1.1.1-rc.1 fixes F12 menu responsiveness with that loader: the menu
+opens and closes reliably after settings are viewed or changed.
 Practised lines: 17 road courses, among them the Gellhorn circuits and the
 street races of Vice City.
 Any other road race: the mod learns the course while you race there, and its

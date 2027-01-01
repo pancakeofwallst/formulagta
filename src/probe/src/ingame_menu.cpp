@@ -58,56 +58,114 @@ bool Ours(HWND window) {
 }
 
 // The game hears the keyboard even while this screen is in front, so Esc would
-// open its menu too. While the screen is open, and only then, the few keys it
-// uses are kept for it. All others, the driving keys among them, go on to the
-// game. Nothing is stored but whether each of these keys is down.
+// open its menu too. While the screen is open the few keys it uses are kept for
+// it; all others, the driving keys among them, go on to the game. In CNF 2.0's
+// full-game build the launcher also observes F12, and a hidden menu's press
+// could make the game react and leave the menu briefly unresponsive. 1.1.1-rc.1
+// installs the hook for the lifetime of the screen and consumes F12 from
+// startup, before CNF or the game sees it. Each press is queued in the hook
+// itself. This was tested and confirmed in the full game with Scarlett
+// Doppler's cnf-loader for CNF 2.0.
 class KeptKeys {
  public:
+  struct Press {
+    int code;
+    bool repeated;
+  };
+
   static constexpr std::array<int, 9> kCodes{
       VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, 'R', VK_ESCAPE, VK_BACK,
       VK_F12};
 
-  // Called on the thread that also runs the screen's messages.
-  bool Hold(HMODULE module) {
-    letting_go_ = false;
-    for (std::size_t i = 0; i < kCodes.size(); ++i) {
-      down_[i] = taps_[i] = false;
-      if (!taken_[i]) {
-        early_[i] = (GetAsyncKeyState(kCodes[i]) & 0x8000) != 0;
-      }
-    }
+  // Installs the listener without taking any key. Called once as the screen
+  // starts, so even the first F12 belongs to the menu.
+  bool Listen(HMODULE module) {
+    pending_toggle_.store(false, std::memory_order_relaxed);
     if (hook_ != nullptr) return true;
+    for (std::size_t i = 0; i < kCodes.size(); ++i) {
+      early_[i] = (GetAsyncKeyState(kCodes[i]) & 0x8000) != 0;
+    }
     hook_ = SetWindowsHookExW(WH_KEYBOARD_LL, &KeptKeys::Proc, module, 0);
     return hook_ != nullptr;
   }
+
+  // Called on the thread that also runs the screen's messages when it opens.
+  bool Hold(HMODULE module) {
+    pending_toggle_.store(false, std::memory_order_relaxed);
+    letting_go_ = false;
+    head_.store(0, std::memory_order_relaxed);
+    tail_.store(0, std::memory_order_relaxed);
+    for (std::size_t i = 0; i < kCodes.size(); ++i) {
+      // Preserve F12 captured on the way in. Its repeats and release must stay
+      // paired with that press or holding F12 can become another fresh toggle.
+      early_[i] = down_[i] ||
+                  (GetAsyncKeyState(kCodes[i]) & 0x8000) != 0;
+    }
+    return Listen(module);
+  }
   // Takes no more keys. The one that closed the screen is still kept until it
-  // is let go, or the game would hear the end of it; see Finish.
+  // is let go, or the game would hear the end of it.
   void LetGo() { letting_go_ = true; }
+  // Keep the hook between uses. Reinstalling a global hook for every opening
+  // is needless, and some launchers gate hook registration differently after
+  // the first one. While hidden Proc consumes only F12 and passes every other
+  // key through; only the final teardown removes the hook.
   void Finish(bool now) {
-    if (hook_ == nullptr || !letting_go_) return;
-    const bool busy = std::any_of(taken_.begin(), taken_.end(),
-                                  [](bool taken) { return taken; });
-    if (busy && !now) return;
+    if (hook_ == nullptr || !now) return;
     UnhookWindowsHookEx(hook_);
     hook_ = nullptr;
     taken_.fill(false);
   }
-  [[nodiscard]] static bool holding() {
-    return hook_ != nullptr && !letting_go_;
+
+  [[nodiscard]] bool installed() const noexcept { return hook_ != nullptr; }
+
+  // F12 pressed while the screen is hidden. The hook consumes that press so
+  // neither the game nor the launcher also acts on the settings key.
+  bool TakeToggle() noexcept {
+    return pending_toggle_.exchange(false, std::memory_order_acq_rel);
   }
 
-  // As GetAsyncKeyState, for a key that is being kept.
-  static SHORT State(int code) {
-    for (std::size_t i = 0; i < kCodes.size(); ++i) {
-      if (kCodes[i] != code) continue;
-      const bool tapped = taps_[i];
-      taps_[i] = false;
-      return static_cast<SHORT>((down_[i] ? 0x8000 : 0) | (tapped ? 1 : 0));
+  // The screen's own window receives these when Windows would not install the
+  // hook (for example because another program has exhausted its hook quota).
+  // That path cannot keep the game from seeing the keys, but the menu remains
+  // usable and, above all, closable.
+  bool WindowKey(int code, bool repeated) {
+    if (hook_ != nullptr || Shortcut()) return false;
+    for (const int kept : kCodes) {
+      if (kept != code) continue;
+      Push(code, repeated);
+      return true;
     }
-    return 0;
+    return false;
+  }
+
+  // The next press in the order Windows delivered it. Only the screen thread
+  // takes from the queue.
+  bool Take(Press* press) {
+    const std::uint32_t head = head_.load(std::memory_order_relaxed);
+    if (head == tail_.load(std::memory_order_acquire)) return false;
+    *press = presses_[head & (kQueued - 1)];
+    head_.store(head + 1, std::memory_order_release);
+    return true;
   }
 
  private:
+  static constexpr std::uint32_t kQueued = 64;
+
+  static void Push(int code, bool repeated) {
+    const std::uint32_t tail = tail_.load(std::memory_order_relaxed);
+    const std::uint32_t head = head_.load(std::memory_order_acquire);
+    // The screen drains on every wake-up. A full queue can only be a burst
+    // longer than that from keyboard repeat; the latest state is still shown,
+    // and a fresh press is more useful than an old repeat.
+    if (tail - head == kQueued) {
+      if (repeated) return;
+      head_.store(head + 1, std::memory_order_release);
+    }
+    presses_[tail & (kQueued - 1)] = Press{code, repeated};
+    tail_.store(tail + 1, std::memory_order_release);
+  }
+
   static LRESULT CALLBACK Proc(int code, WPARAM what, LPARAM param) {
     if (code == HC_ACTION) {
       const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(param);
@@ -115,13 +173,24 @@ class KeptKeys {
         if (static_cast<DWORD>(kCodes[i]) != key->vkCode) continue;
         const bool press = what == WM_KEYDOWN || what == WM_SYSKEYDOWN;
         if (press) {
-          // With Alt, Ctrl or the Windows key it is a shortcut, not for here.
-          if (!taken_[i] && (early_[i] || letting_go_ || Shortcut() ||
-                             !Ours(GetForegroundWindow()))) {
-            break;
+          const bool repeated = taken_[i] && down_[i];
+          if (letting_go_) {
+            // Suppress repeats of the key that just closed the screen.
+            if (taken_[i]) return 1;
+            if (kCodes[i] != VK_F12) break;
+            if (early_[i] || Shortcut() || !Ours(GetForegroundWindow())) break;
+            down_[i] = taken_[i] = true;
+            pending_toggle_.store(true, std::memory_order_release);
+            return 1;
           }
-          if (!down_[i]) taps_[i] = true;
-          down_[i] = taken_[i] = true;
+          // With Alt, Ctrl or the Windows key it is a shortcut, not for here.
+          if (!taken_[i]) {
+            if (early_[i] || Shortcut() || !Ours(GetForegroundWindow())) {
+              break;
+            }
+            down_[i] = taken_[i] = true;
+          }
+          Push(kCodes[i], repeated);
           return 1;
         }
         // A key pressed before the screen opened is let go in the game.
@@ -141,11 +210,14 @@ class KeptKeys {
   }
 
   static inline HHOOK hook_ = nullptr;
-  static inline bool letting_go_ = false;
+  static inline bool letting_go_ = true;
   static inline std::array<bool, 9> early_{};
   static inline std::array<bool, 9> down_{};
-  static inline std::array<bool, 9> taps_{};
   static inline std::array<bool, 9> taken_{};
+  static inline std::array<Press, kQueued> presses_{};
+  static inline std::atomic<std::uint32_t> head_{0};
+  static inline std::atomic<std::uint32_t> tail_{0};
+  static inline std::atomic<bool> pending_toggle_{false};
 };
 
 // One key of the screen: pressed now, or held long enough to repeat.
@@ -155,8 +227,7 @@ class Key {
   // Forgets the key until it has been let go.
   void Ignore() { ignore_ = true; }
   bool Hit(std::uint64_t now) {
-    const SHORT state =
-        KeptKeys::holding() ? KeptKeys::State(code_) : GetAsyncKeyState(code_);
+    const SHORT state = GetAsyncKeyState(code_);
     // The low bit also catches a tap between two looks.
     const bool down = (state & 0x8000) != 0;
     const bool tapped = (state & 0x0001) != 0;
@@ -186,6 +257,36 @@ class Key {
   std::uint64_t next_repeat_ = 0;
 };
 
+bool BoundAction(int code, Action* action) {
+  switch (code) {
+    case VK_UP:
+      *action = Action::kUp;
+      return true;
+    case VK_DOWN:
+      *action = Action::kDown;
+      return true;
+    case VK_LEFT:
+      *action = Action::kLeft;
+      return true;
+    case VK_RIGHT:
+      *action = Action::kRight;
+      return true;
+    case VK_RETURN:
+      *action = Action::kEnter;
+      return true;
+    case 'R':
+      *action = Action::kReset;
+      return true;
+    default:
+      return false;
+  }
+}
+
+bool RepeatsBoundAction(Action action) {
+  return action == Action::kUp || action == Action::kDown ||
+         action == Action::kLeft || action == Action::kRight;
+}
+
 }  // namespace
 
 // The window and what is on it. Lives on the screen's own thread.
@@ -198,6 +299,7 @@ struct IngameMenuRuntime::Window {
   Screen screen;
   bool dirty = false;
   bool dragging = false;
+  std::uint64_t focus_until = 0;
   std::uint64_t report_seen = 0;
   KeptKeys keys;
   MaxSound sound;
@@ -254,6 +356,14 @@ struct IngameMenuRuntime::Window {
         return 0;
       }
       switch (message) {
+        case WM_KEYDOWN:
+        case WM_SYSKEYDOWN:
+          // Only used when the low-level hook could not be installed.
+          if (self->keys.WindowKey(static_cast<int>(wide),
+                                   (param & (1LL << 30)) != 0)) {
+            return 0;
+          }
+          break;
         case WM_CLOSE:
           self->Dismiss();
           return 0;
@@ -346,16 +456,30 @@ struct IngameMenuRuntime::Window {
   bool Appear() {
     if (!Show()) return false;
     owner->open_.store(true, std::memory_order_release);
-    keys.Hold(owner->module_);
+    owner->hook_installed_.store(keys.Hold(owner->module_),
+                                 std::memory_order_release);
     // For the mouse, which the game holds while it is in front.
     SetForegroundWindow(handle);
+    focus_until = GetTickCount64() + 500;
     return true;
+  }
+
+  // SetForegroundWindow can be refused for a moment while a launcher's own
+  // overlay hands the desktop back. Keep trying briefly, but only while the
+  // foreground belongs to the game; another program must still take us away.
+  void KeepFocus(std::uint64_t now) {
+    if (now <= focus_until && GetForegroundWindow() == game &&
+        IsWindowVisible(handle)) {
+      SetForegroundWindow(handle);
+    }
   }
 
   void Close() {
     if (!owner->open()) return;
     owner->open_.store(false, std::memory_order_release);
     keys.LetGo();
+    focus_until = 0;
+    if (GetCapture() == handle) ReleaseCapture();
     dragging = false;
     const bool give_back = GetForegroundWindow() == handle;
     ShowWindow(handle, SW_HIDE);
@@ -690,19 +814,10 @@ void IngameMenuRuntime::ThreadMain() {
     Window window;
     window.owner = this;
     if (window.Create(module_)) {
+      hook_installed_.store(window.keys.Listen(module_),
+                            std::memory_order_release);
       ready_.store(true, std::memory_order_release);
       Key toggle(VK_F12, false);
-      struct Bound {
-        Key key;
-        Action action;
-      };
-      Bound bound[] = {{Key(VK_UP, true), Action::kUp},
-                       {Key(VK_DOWN, true), Action::kDown},
-                       {Key(VK_LEFT, true), Action::kLeft},
-                       {Key(VK_RIGHT, true), Action::kRight},
-                       {Key(VK_RETURN, false), Action::kEnter},
-                       {Key('R', false), Action::kReset}};
-      Key close[] = {Key(VK_ESCAPE, false), Key(VK_BACK, false)};
       std::uint64_t away_since = 0;
       HWND in_front = nullptr;
       std::uint64_t in_front_since = 0;
@@ -718,13 +833,17 @@ void IngameMenuRuntime::ThreadMain() {
         const std::uint64_t now = GetTickCount64();
         const HWND front = GetForegroundWindow();
         const bool here = Ours(front);
-        window.keys.Finish(false);
-        const bool toggled = toggle.Hit(now) && here;
         if (front != in_front) {
           in_front = front;
           in_front_since = now;
         }
         if (!open()) {
+          // With the hook present F12 is an event from it. Polling remains only
+          // as the fallback when Windows would not install the hook.
+          const bool toggled =
+              window.keys.installed()
+                  ? (window.keys.TakeToggle() && here)
+                  : (toggle.Hit(now) && here);
           const bool elsewhere = here && front != window.handle;
           bool ask = false;
           if (elsewhere && !toggled &&
@@ -735,12 +854,11 @@ void IngameMenuRuntime::ThreadMain() {
           }
           if (ask || (toggled && elsewhere && window.Open(front))) {
             // Keys already held belong to the game.
-            for (Bound& b : bound) b.key.Ignore();
-            for (Key& k : close) k.Ignore();
             away_since = 0;
           }
           continue;
         }
+        window.KeepFocus(now);
         // Another program in front for a moment: the screen goes away with the
         // game.
         if (here) {
@@ -749,26 +867,41 @@ void IngameMenuRuntime::ThreadMain() {
           away_since = now;
         }
         RECT area{};
-        if (toggled) {
-          window.Dismiss();
-          continue;
-        }
         if (!window.ReadArea(&area) ||
             (away_since != 0 && now - away_since > 400)) {
           window.Close();
+          toggle.Ignore();  // A key still held as it goes must not open it again.
           continue;
         }
         if (here) {
           bool closing = false;
-          for (Key& k : close) closing = k.Hit(now) || closing;
-          if (closing && !(window.asking && now < window.answers_from)) {
+          KeptKeys::Press press{};
+          while (window.keys.Take(&press)) {
+            if (press.code == VK_F12 || press.code == VK_ESCAPE ||
+                press.code == VK_BACK) {
+              if (!press.repeated &&
+                  !(window.asking && now < window.answers_from)) {
+                closing = true;
+                break;
+              }
+              continue;
+            }
+            Action action{};
+            if (BoundAction(press.code, &action) &&
+                (!press.repeated || RepeatsBoundAction(action))) {
+              window.Press(action);
+              if (!open()) break;  // That was an answer.
+            }
+          }
+          if (closing) {
             window.Dismiss();
+            toggle.Ignore();
             continue;
           }
-          for (Bound& b : bound) {
-            if (b.key.Hit(now)) window.Press(b.action);
+          if (!open()) {
+            toggle.Ignore();
+            continue;
           }
-          if (!open()) continue;  // That was an answer.
         }
         window.TellOpened();
         window.TellOff();

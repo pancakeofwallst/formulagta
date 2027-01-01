@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.1-rc.1
+
+A menu responsiveness update for 1.1.0, for game build 1.0.2.1. It was tested with
+[cnf-loader](https://github.com/scarlettdoppler/cnf-loader), Scarlett Doppler's mod loader for CNF 2.0, and is confirmed
+working in the full game under that loader.
+
+- F12 now opens and closes the settings window reliably in CNF 2.0. While the window was hidden, F12 was still reaching the
+  launcher and game, which could react to the key and make the menu feel unresponsive before input recovered. The mod now
+  claims F12 from startup, keeps repeats and release paired with that press, and retries the foreground handoff briefly
+  when CNF is still returning focus from its own overlay. Arrow-key navigation, mouse changes and saves remain responsive.
+
 ## 1.1.0-rc.2
 
 A hotfix for 1.1.0-rc.1, for game build 1.0.2.1.
