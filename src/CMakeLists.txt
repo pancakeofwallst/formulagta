@@ -30,3 +30,9 @@ target_compile_definitions(race_ai PRIVATE
   RACE_AI_PROBE_VERSION="${PROJECT_VERSION}${FORMULA_GTA_LABEL}"
   WIN32_LEAN_AND_MEAN NOMINMAX _CRT_SECURE_NO_WARNINGS)
 target_compile_options(race_ai PRIVATE /W4 /permissive- /EHsc)
+
+enable_testing()
+add_executable(race_ai_aerodynamics_tests tests/aerodynamics_tests.cpp)
+target_link_libraries(race_ai_aerodynamics_tests PRIVATE race_ai_core)
+target_compile_options(race_ai_aerodynamics_tests PRIVATE /W4 /permissive- /EHsc)
+add_test(NAME race_ai_aerodynamics COMMAND race_ai_aerodynamics_tests)

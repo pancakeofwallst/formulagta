@@ -2991,6 +2991,16 @@ void SetLive(std::uint64_t address, float value) noexcept {
   }
 }
 
+// Writes one of the game's byte-sized switches. Only the slipstream experiment
+// uses this, and it verifies the result with CopyLive before claiming success.
+void SetLiveByte(std::uint64_t address, std::uint8_t value) noexcept {
+  if (address < 0x10000ull || address >= 0x00007fffffff0000ull) return;
+  __try {
+    *reinterpret_cast<volatile std::uint8_t*>(address) = value;
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+}
+
 // The same, but only while it still holds `from`: the look and the write are one
 // step, so a number somebody else put there in the meantime stays.
 bool SwapLive(std::uint64_t address, float from, float to) noexcept {
@@ -6222,6 +6232,10 @@ DWORD RunWorker() {
   const std::wstring cap_path = data_directory + L"\\speed_demand_cap.txt";
   const std::wstring bias_path = data_directory + L"\\steer_bias.txt";
   const std::wstring mode_a_path = data_directory + L"\\mode_a_probe.flag";
+  // Opt-in only. This switches on the game's stock slipstream logic for a
+  // controlled experiment; it is not the physical model in core/aerodynamics.
+  const std::wstring aero_experiment_path =
+      data_directory + L"\\aero_experiment.flag";
   log.Line("probe_start version=" RACE_AI_PROBE_VERSION
            " mode=mapping-bursts-command-scalar-trace-and-opt-in-control");
   char capacity_line[224];
@@ -6653,6 +6667,10 @@ DWORD RunWorker() {
   constexpr ULONGLONG kTellOffAfterMs = 30000;
   ULONGLONG mismatch_since = 0;
   bool told_off = false;
+  bool stock_slipstream_probe_active = false;
+  bool stock_slipstream_original_known = false;
+  bool stock_slipstream_unavailable_logged = false;
+  std::uint8_t stock_slipstream_original = 0;
   ULONGLONG next_overlay_attempt = 0;
   std::string last_overlay_error;
   bool overlay_script_running_logged = false;
@@ -6689,6 +6707,59 @@ DWORD RunWorker() {
       log.Line(bypass_requested
                    ? "catchup_control bypass=enabled mode=skip-config-consumer"
                    : "catchup_control bypass=disabled mode=run-config-consumer");
+    }
+    const bool aero_experiment_requested = FileExists(aero_experiment_path);
+    const std::uint64_t game_base_for_aero =
+        g_game_base.load(std::memory_order_acquire);
+    if (aero_experiment_requested && game_base_for_aero != 0) {
+      const std::uint64_t address =
+          game_base_for_aero + hook_sites::kStockSlipstreamEnabledRva;
+      if (!stock_slipstream_original_known) {
+        stock_slipstream_original_known =
+            CopyLive(address, &stock_slipstream_original,
+                     sizeof(stock_slipstream_original));
+      }
+      // Reapply every pass: loading a race or script can reset the game's own
+      // switch. The experiment owns this byte only while its marker exists.
+      if (stock_slipstream_original_known) SetLiveByte(address, 1u);
+      std::uint8_t observed = 0;
+      const bool applied = stock_slipstream_original_known &&
+                           CopyLive(address, &observed, sizeof(observed)) &&
+                           observed == 1u;
+      if (applied && !stock_slipstream_probe_active) {
+        stock_slipstream_probe_active = true;
+        char aero_line[224];
+        std::snprintf(
+            aero_line, sizeof(aero_line),
+            "aero_experiment enabled stock_slipstream=true rva=0x%llX "
+            "original=%u expected=arcade-assist",
+            static_cast<unsigned long long>(
+                hook_sites::kStockSlipstreamEnabledRva),
+            static_cast<unsigned>(stock_slipstream_original));
+        log.Line(aero_line);
+      } else if (!applied && !stock_slipstream_unavailable_logged &&
+                 stock_slipstream_original_known) {
+        stock_slipstream_unavailable_logged = true;
+        log.Line("aero_experiment stock_slipstream_write_not_observed");
+      }
+    } else if (!aero_experiment_requested && stock_slipstream_probe_active) {
+      if (game_base_for_aero != 0 && stock_slipstream_original_known) {
+        SetLiveByte(game_base_for_aero +
+                        hook_sites::kStockSlipstreamEnabledRva,
+                    stock_slipstream_original);
+      }
+      stock_slipstream_probe_active = false;
+      char aero_line[192];
+      std::snprintf(aero_line, sizeof(aero_line),
+                    "aero_experiment disabled stock_slipstream_restored="
+                    "%s original=%u",
+                    game_base_for_aero != 0 && stock_slipstream_original_known
+                        ? "true"
+                        : "unavailable",
+                    static_cast<unsigned>(stock_slipstream_original));
+      log.Line(aero_line);
+      stock_slipstream_original_known = false;
+      stock_slipstream_unavailable_logged = false;
     }
     const bool mode_a_capture_requested = FileExists(mode_a_path);
     const bool mode_a_hooks_requested =
