@@ -6732,7 +6732,7 @@ DWORD RunWorker() {
         std::snprintf(
             aero_line, sizeof(aero_line),
             "aero_experiment enabled stock_slipstream=true rva=0x%llX "
-            "original=%u expected=arcade-assist",
+            "original=%u expected=stock-state",
             static_cast<unsigned long long>(
                 hook_sites::kStockSlipstreamEnabledRva),
             static_cast<unsigned>(stock_slipstream_original));

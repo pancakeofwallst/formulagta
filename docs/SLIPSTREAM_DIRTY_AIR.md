@@ -12,17 +12,29 @@ game build 1.0.2.1 its script native `SET_ENABLE_VEHICLE_SLIPSTREAMING`
 instruction handler at RVA `0x04AA2630`, which copies the boolean into the byte at image
 RVA `0x0A4B9C38`.
 
-There is racing code behind that byte. Direct reads remain at RVAs `0x005CA17D`,
-`0x03D53E70`, and `0x03D53F3B`. A small helper at `0x05CA140` returns zero when the switch
-is off; with the switch on and its game conditions met, it multiplies a positive input by
-the float at RVA `0x06159CC0`, which is `1.5`. A caller at `0x03D05810` turns the helper's
-output into a bounded multiplier. Another path at `0x03D53F00` accumulates state and sets
-vehicle flags while the switch is on.
+There is slipstream code behind that byte. Direct reads remain at RVAs `0x005CA17D`,
+`0x03D53E70`, and `0x03D53F3B`. The updater at `0x03D53F00` receives the vehicle's
+physics-and-deformation component (`CVehicleECS_C01`). While the switch is on and its
+following conditions hold, it adds elapsed time to a float at component offset `0x480`,
+caps that float at `0.2`, sets state bits in the component's flags at `0x220`, and
+accumulates a second timer at `0x488` up to ten seconds. When the conditions stop, the
+first value decays by elapsed time. This is a real smooth wake state with a ramp and a
+release, rather than an instantaneous speed bonus.
 
-That is evidence for a stock racing assist with a substantial speed multiplier. It is not
-evidence that the game reduces drag. I did not recover a separate dirty-air penalty that
-can be selected independently. Turning this switch on therefore tests R*'s assist as a
-whole; it does not implement a symmetric physical tow and dirty-air loss.
+The helper at `0x05CA140` reads that `0x480` value. With the switch on and its entity
+conditions met, it multiplies a positive value by the float at RVA `0x06159CC0`, which is
+`1.5`. Since the producer caps its input at `0.2`, the helper's output is at most `0.3`.
+The caller at `0x03D05810` then forms `1 + 0.1 * output`, so even there the resulting
+factor is only `1.0` to `1.03`. That caller and the other helper consumers operate on
+signal-mixing values; this trace does not show them changing a car's drive force. The
+raw `1.5` must therefore not be read as a 50 percent acceleration or power multiplier.
+
+The state and flags sit in the vehicle physics component, so they may feed forces as well
+as presentation. That physical consumer has not yet been connected to a measured change
+in acceleration. It is also not evidence that the game reduces drag or recovers the
+matching downforce loss. I did not recover a separate dirty-air penalty that can be
+selected independently. Turning this switch on tests the stock mechanism as a whole; it
+does not yet implement or validate a symmetric physical tow and dirty-air loss.
 
 The handling data does contain a named per-model drag coefficient, `fInitialDragCoeff`. Its
 runtime use is still unresolved. The authored handling value alone is not enough to edit:
@@ -53,7 +65,7 @@ marker and do not change the stock setting.
 The probe logs one of:
 
 ```text
-aero_experiment enabled stock_slipstream=true rva=0xA4B9C38 original=0 expected=arcade-assist
+aero_experiment enabled stock_slipstream=true rva=0xA4B9C38 original=0 expected=stock-state
 aero_experiment disabled stock_slipstream_restored=true original=0
 ```
 
@@ -79,7 +91,7 @@ The model does not add engine power, change a speed cap, or alter a vehicle yet.
 
 ## How to apply it to the game
 
-The next implementation should leave the arcade switch off for normal play and apply the
+The next implementation should leave the stock switch off for normal play and apply the
 model inside the game thread to every road-racing car, including the player.
 
 1. **Find the runtime drag application.** Start with the authored drag coefficient and
