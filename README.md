@@ -40,7 +40,7 @@ Now, for Claude's summary of our release:
 
 ## What's new
 
-**In 1.1.0-rc.1:**
+**In 1.1.0-rc.2:**
 
 - **[Fun mode](#fun-mode)**, a new switch in the F12 window. Drivers ahead of you ease off until you catch them, and those far
   ahead ease off most. The field stays closer together, and a crash no longer has to end your race. Nobody gets extra speed or

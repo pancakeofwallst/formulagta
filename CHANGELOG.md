@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.1.0-rc.2
+
+A hotfix for 1.1.0-rc.1, for game build 1.0.2.1.
 
 - Crash reports are offered only when the unwinder finds Formula GTA or one of its hook gateways on the crashing stack.
   Crashes in the game, a graphics driver or another mod no longer produce a formula-gta-crash zip or a filled-in GitHub
