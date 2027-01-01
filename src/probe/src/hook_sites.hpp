@@ -129,7 +129,7 @@ inline constexpr std::uint64_t kGameTimeMsRva = 0x0ABBEF40u;
 // VEHICLE::SET_ENABLE_VEHICLE_SLIPSTREAMING (0x20D901CF8C0E1B09), whose native
 // stub sits at RVA 0x04A8F420, copies its boolean here. The stock slipstream
 // code reads it; it is a switch, not a drag coefficient.
-// Kept separate from kGameTimeMsRva and only touched by the opt-in experiment.
+// Enabled by the mod while it runs and restored when the plugin shuts down.
 inline constexpr std::uint64_t kStockSlipstreamEnabledRva = 0x0A4B9C38u;
 // Points at the game's list of all its vehicles, driven or not (VehicleListHead).
 inline constexpr std::uint64_t kVehicleListRva = 0x0ABBE8C8u;

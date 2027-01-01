@@ -1,6 +1,5 @@
 # Written by the export from the development project.
 set(race_ai_core_sources
-  core/src/aerodynamics.cpp
   core/src/car_grip.cpp
   core/src/config.cpp
   core/src/controller.cpp
