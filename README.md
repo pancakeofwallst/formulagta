@@ -205,10 +205,14 @@ These have a practised line:
 
 ## Something wrong?
 
-**If the game crashed,** start it again. The mod asks whether you want to report it. If you do, it opens a filled-in form on
-GitHub in your browser and the folder with the crash file: drag the file into the form, say what you were doing, and submit
-it. If nothing asks, the newest `formula-gta-crash` zip in `race_ai/reports` is the file to attach. Some crashes leave none,
-for example when Windows or another program closes the game.
+**If the game crashed,** start it again. Formula GTA logs every crash of the game, no matter what caused it, so a log from it
+does not mean that it is to blame. It asks you to report a crash only when its own code was running at that moment. If you do,
+it opens a filled-in form on GitHub in your browser and the folder with the crash file, the newest `formula-gta-crash` zip in
+`race_ai/reports`: drag the file into the form, say what you were doing, and submit it.
+
+If nothing asks, its code was not running when the game crashed, so the game itself or another mod is the likelier cause. The
+logs of the last five of those stay in `race_ai/other_crashes`. They can help whoever made the program file that the line
+`where:` names. Some crashes leave no log, for example when Windows or another program closes the game.
 
 **For anything else,** [open an issue](https://github.com/pancakeofwallst/formulagta/issues/new/choose) and say which launcher,
 which race and which car. A recording helps most:

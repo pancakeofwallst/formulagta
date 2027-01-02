@@ -30,6 +30,9 @@ std::string AboutCrash(const std::string& version, const std::string& stamp,
                        bool recorded) {
   return "Formula GTA " + version + ", packed after the game crashed (" + stamp +
          " UTC)\r\n\r\n"
+         "Formula GTA logs every crash of the game. Its code was running in "
+         "this one, so it\r\nmay be the cause, but this file does not say "
+         "that it is.\r\n\r\n"
          "In here:\r\n"
          "  crash.log             what crashed, and where in which program "
          "file;\r\n"
