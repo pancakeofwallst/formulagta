@@ -35,20 +35,19 @@ Now, for Claude's summary of our release:
 [What's new](#whats-new) · [Install](#install) · [Launchers](#launchers) · [Settings](#settings) · [Courses](#courses) · [Known limits](#known-limits) · [Report a problem](#something-wrong)
 
 > [!NOTE]
-> This is a **release candidate** for 1.1.1, for game build **1.0.2.1**. It runs in [eleven launchers](#launchers). It has been raced
+> This is version **1.1.2**, for game build **1.0.2.1**. It runs in [eleven launchers](#launchers). It has been raced
 > a lot, but only on one PC so far. If it misbehaves on yours, please [say so](#something-wrong).
 
 ## What's new
 
-**In 1.1.1-rc.1:**
+**In 1.1.2:**
 
-- **Menu responsiveness in the new CNF 2.0 build.** F12 is now captured by Formula GTA from startup, including while its
-  settings window is hidden. Before, the press could reach CNF or the game as well, making the menu lose responsiveness just
-  after it was closed. Focus also returns to the settings window if CNF is still handing it back from its own overlay.
-- **Confirmed with cnf-loader for CNF 2.0.** This candidate was tested with
-  [cnf-loader](https://github.com/scarlettdoppler/cnf-loader), Scarlett Doppler's mod loader for CNF 2.0, in the full game:
-  the menu opens on the first F12, arrow keys and the mouse change settings, saves take effect, and F12 or Esc closes it
-  reliably.
+- **Full Loop and Airport Run keep our drivers.** On these two courses the mod handed the race back to the game as soon as you
+  passed a certain checkpoint, which made them far too easy. Both have been driven to the end since.
+- **Catch-up is only switched off in races.** Before, that part of the game was left out from launch on, also in the open world.
+- **Fairer crash reports.** Formula GTA logs every crash of the game, no matter what caused it, and now says so. Logs of crashes
+  in which its code was not running stay on your PC, in `race_ai/other_crashes`.
+- **F12 recovers by itself** if Windows drops the mod's keyboard hook, and a slider is saved once, when you let go of it.
 
 To update, copy the new files over the old ones. Your settings and what the drivers have learned stay. All versions
 are in the [changelog](CHANGELOG.md).
