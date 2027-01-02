@@ -62,9 +62,14 @@ struct RaceRecord {
 // The same checkpoint never moved by more than 0.1 m between races. Different
 // courses have put theirs 5 m apart.
 inline constexpr double kSameCheckpointM = 3.0;
-// The game's racetrack data puts a checkpoint up to 9 m from where races announce
-// it (18 races on six circuits, 2026-12-20 and 21).
+// The racetrack data gives two places for a checkpoint. Races announce the second
+// one, within 0.1 m. Files made from the first are up to 10 m off, which once was
+// more than this by 2 cm (Airport Run, issue 11). The files that come with the mod
+// hold the second since then.
 inline constexpr double kSeededCheckpointM = 10.0;
+// How far along a course a race's next checkpoint can be from the one before. The
+// furthest apart in the game's racetrack data are 1.35 km (The Tunnel).
+inline constexpr double kNextCheckpointM = 2000.0;
 
 // How strictly a race's announcements are held against a course's checkpoints.
 struct CheckpointRule {
@@ -159,6 +164,11 @@ class RaceSession {
 
 // The marker lies on the course.
 [[nodiscard]] bool MarkerOnPath(const PlannedPath& path, const Vec3& marker);
+
+// `next` lies on the course where the checkpoint after `last` could be: ahead of
+// it, and no further than kNextCheckpointM.
+[[nodiscard]] bool MarkerAhead(const PlannedPath& path, const Vec3& last,
+                               const Vec3& next);
 
 // Vehicles other than racers seen on the course itself.
 [[nodiscard]] int CountTrafficOnPath(const PlannedPath& path,

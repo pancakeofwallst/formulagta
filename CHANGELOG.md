@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Better Drivers no longer hands the race to the game on the way round Full Loop and Airport Run (#11). The mod tells courses
+  apart by their checkpoints. Its file for Full Loop knew one of 15, and one checkpoint on Airport Run was stored 10 m from
+  where the game puts it. As soon as you drove past that point, the mod took the race for one on another course, and left
+  the next race there to the game as well. All course files now hold the checkpoints exactly where the game announces them.
+- A checkpoint the mod does not know is no longer enough to give up a course. Our drivers carry on while the checkpoints
+  stay on the course's own road and no other known course fits better. That also helps on courses the mod has learned
+  itself. Each such checkpoint is noted in the log as `course_kept`.
+
 ## 1.1.1-rc.1
 
 A menu responsiveness update for 1.1.0, for game build 1.0.2.1. It was tested with
