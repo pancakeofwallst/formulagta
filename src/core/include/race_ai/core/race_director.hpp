@@ -120,8 +120,16 @@ class RaceDirector {
                                 const std::vector<Vec3>& checkpoints,
                                 const CheckpointRule& rule = {}) const;
   [[nodiscard]] bool CurrentCourseFits() const;
+  // The race announced something the course's list does not have next, but it lies
+  // on the course ahead, as the real next checkpoint would. The list may be short
+  // or off: a course learned while the player stood still has one checkpoint.
+  [[nodiscard]] bool GoesOnAlong(const PlannedPath& path,
+                                 const RaceMarker& marker) const;
+  // Some other known course has every checkpoint of this race so far.
+  [[nodiscard]] bool AnotherCourseFits() const;
   [[nodiscard]] const std::vector<Vec3>& CurrentCheckpoints() const;
-  // How strictly announcements are held against the current course's own.
+  // How strictly announcements are held against a course's own checkpoints.
+  [[nodiscard]] static CheckpointRule RuleFor(const Course& course);
   [[nodiscard]] CheckpointRule CurrentRule() const;
   [[nodiscard]] int CheckpointsSince(double t) const;
 

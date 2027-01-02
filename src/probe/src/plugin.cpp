@@ -2815,6 +2815,7 @@ HMODULE g_module = nullptr;
 HANDLE g_worker = nullptr;
 std::atomic<bool> g_stop{false};
 std::atomic<bool> g_suppress_native_config{false};
+// Wanted by the player. Which calls are left out is for SkipCatchUp to say.
 std::atomic<bool> g_bypass_native_consumer{false};
 std::atomic<bool> g_config_catchup_disabled{false};
 std::atomic<float> g_speed_demand_cap{0.0f};
@@ -2912,6 +2913,8 @@ std::unique_ptr<race_ai::core::PlannedPath> g_gellhorn_path;
 RaceFeed g_race_feed;
 // A race is on, so other vehicles on its course matter.
 std::atomic<bool> g_race_active{false};
+// When the game last gave a driver in a race a speed, by the processor's clock.
+std::atomic<std::uint64_t> g_last_racer_tsc{0};
 VehicleEntityCaptureGate g_vehicle_entity_gate;
 OriginCaptureGate g_origin_capture_gate;
 VehicleEntityCaptureGate g_vehicle_body_gate;
@@ -4024,6 +4027,7 @@ void ObserveRaceFeed(void* target, const OriginalEntryState* state,
   FeedEvent event;
   std::uint64_t period = 0;
   if (state->return_address == game_base + hook_sites::kRaceSpeedReturnRva) {
+    g_last_racer_tsc.store(qpc, std::memory_order_relaxed);
     event.kind = static_cast<std::uint32_t>(FeedKind::kRacer);
     event.world = state->rdi;
     event.detail = ReadCarModel(state->rbx);
@@ -4079,8 +4083,27 @@ void __cdecl ObserveConfigWriter(void*, void* target, void* config) noexcept {
       g_suppress_native_config.load(std::memory_order_acquire));
 }
 
+// Whether to leave out this call of the function that gives the cars their
+// catch-up. Only what it does for a race is unwanted, so at any other time the
+// game gets to run it. It must not run once in between either: what it gives a
+// car stays with the car. So it is not enough to wait for the first driver to
+// move off. The settings that the scripts make for a race are there before.
+bool SkipCatchUp() noexcept {
+  constexpr std::uint64_t kStillRacingSec = 5;
+  if (!g_bypass_native_consumer.load(std::memory_order_acquire)) return false;
+  // Also when they cannot be read.
+  if (g_config_trace.settings() != 0) return true;
+  const std::uint64_t last = g_last_racer_tsc.load(std::memory_order_relaxed);
+  return last != 0 &&
+         static_cast<std::uint64_t>(__rdtsc()) <
+             last + kStillRacingSec * g_tsc_hz.load(std::memory_order_relaxed);
+}
+
 void __cdecl ObserveConfigConsumer(void*, void*, void*) noexcept {
-  g_config_trace.ObserveConsumer(g_consumer_detour.bypass_original());
+  // The gateway asks for this after the callback, so it counts for this call.
+  const bool skip = SkipCatchUp();
+  g_consumer_detour.SetBypassOriginal(skip);
+  g_config_trace.ObserveConsumer(skip);
 }
 
 void __cdecl ObserveDriveCommand(void*, void* target, void* command) noexcept {
@@ -6382,6 +6405,7 @@ DWORD RunWorker() {
     log.Line(keep_logs ? "race_logs enabled=true" : "race_logs enabled=false");
     log.Line(crash_log_ok ? "crash_log enabled=true" : "crash_log enabled=false");
     if (!report_left.crash.empty()) log.Line("crash_last_time=true");
+    if (report_left.other) log.Line("crash_last_time=elsewhere kept=true");
   }
   const bool engine_logs = g_engine_logs.load(std::memory_order_relaxed);
   LogFile config_log;
@@ -6956,6 +6980,7 @@ DWORD RunWorker() {
   bool native_ok = false;
   bool config_attempted = false;
   bool config_writer_ok = false;
+  int catchup_skip_logged = -1;
   bool config_consumer_ok = false;
   bool drive_command_attempted = false;
   bool drive_command_ok = false;
@@ -6992,6 +7017,7 @@ DWORD RunWorker() {
   bool overlay_script_running_logged = false;
   bool overlay_lost_logged = false;
   bool overlay_open_last = false;
+  std::uint32_t key_hook_lost_last = 0;
   while (!StopRequested(stop_path)) {
     race_ai::crash::StayFirst();
     const bool deep_requested =
@@ -7021,7 +7047,7 @@ DWORD RunWorker() {
         bypass_requested;
     if (bypass_changed) {
       log.Line(bypass_requested
-                   ? "catchup_control bypass=enabled mode=skip-config-consumer"
+                   ? "catchup_control bypass=enabled mode=skip-in-races"
                    : "catchup_control bypass=disabled mode=run-config-consumer");
     }
     const bool mode_a_capture_requested = FileExists(mode_a_path);
@@ -7196,6 +7222,12 @@ DWORD RunWorker() {
         overlay_open_last = overlay_open;
         log.Line(overlay_open ? "live_menu_overlay_open=true"
                               : "live_menu_overlay_open=false");
+      }
+      if (const std::uint32_t lost = g_ingame_menu.hook_lost();
+          lost != key_hook_lost_last) {
+        key_hook_lost_last = lost;
+        log.Line(("settings_key_hook put_in_again=" + std::to_string(lost))
+                     .c_str());
       }
     }
     if (game_base == 0 && loop_now >= next_scan) {
@@ -7611,9 +7643,22 @@ DWORD RunWorker() {
         if (detour.installed()) ++mode_a_hooks_ok;
       }
     }
-    if (g_consumer_detour.installed() &&
-        g_consumer_detour.bypass_original() != bypass_requested) {
-      g_consumer_detour.SetBypassOriginal(bypass_requested);
+    if (const std::uint64_t catchup_calls = g_config_trace.consumer_calls();
+        catchup_calls != 0) {
+      // From the first call on, and then at each change.
+      const int skipping = g_consumer_detour.bypass_original() ? 1 : 0;
+      if (skipping != catchup_skip_logged) {
+        catchup_skip_logged = skipping;
+        char skip_line[160];
+        std::snprintf(
+            skip_line, sizeof(skip_line),
+            "catchup_skip on=%s settings=%d calls=%llu skipped=%llu",
+            skipping != 0 ? "true" : "false", g_config_trace.settings(),
+            static_cast<unsigned long long>(catchup_calls),
+            static_cast<unsigned long long>(
+                g_config_trace.bypassed_consumers()));
+        log.Line(skip_line);
+      }
     }
     const ULONGLONG now = GetTickCount64();
     if (now >= next_policy_poll) {

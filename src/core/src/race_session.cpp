@@ -434,6 +434,38 @@ bool MarkerOnPath(const PlannedPath& path, const Vec3& marker) {
              .distance <= kMarkerDistanceM;
 }
 
+bool MarkerAhead(const PlannedPath& path, const Vec3& last, const Vec3& next) {
+  const Centerline& line = path.centerline();
+  // Where the course passes a place. Some use the same road twice.
+  const auto passes = [&](const Vec3& at) {
+    std::vector<double> places;
+    double nearest = std::numeric_limits<double>::infinity();
+    for (std::size_t index = 0; index < line.samples.size(); ++index) {
+      const double distance = std::hypot(line.samples[index].x - at.x,
+                                         line.samples[index].y - at.y);
+      if (distance > kMarkerDistanceM) {
+        nearest = std::numeric_limits<double>::infinity();
+        continue;
+      }
+      if (std::isinf(nearest)) places.push_back(0.0);
+      if (distance < nearest) {
+        nearest = distance;
+        places.back() = static_cast<double>(index) * line.ds;
+      }
+    }
+    return places;
+  };
+  const std::vector<double> ends = passes(next);
+  for (const double from : passes(last)) {
+    for (const double to : ends) {
+      double ahead = to - from;
+      if (line.closed && ahead < 0.0) ahead += line.length;
+      if (ahead > 0.0 && ahead <= kNextCheckpointM) return true;
+    }
+  }
+  return false;
+}
+
 int CountTrafficOnPath(const PlannedPath& path,
                        const std::vector<TrafficSample>& traffic) {
   std::set<std::uint64_t> vehicles;

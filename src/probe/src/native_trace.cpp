@@ -98,6 +98,29 @@ bool IsEntityRead(NativeKind kind) noexcept {
   }
 }
 
+bool Readable(std::uint64_t address) noexcept {
+  MEMORY_BASIC_INFORMATION about{};
+  return VirtualQuery(reinterpret_cast<const void*>(address), &about,
+                      sizeof(about)) != 0 &&
+         about.State == MEM_COMMIT &&
+         (about.Protect & (PAGE_GUARD | PAGE_NOACCESS)) == 0;
+}
+
+// Most results are one or two values long. What lies behind them is only for the
+// log, and the script's memory may end there. It can only end where a page does,
+// so Windows is asked about values on another page than the first, and no others.
+// What cannot be read is 0.
+void CopyResult(const std::uint64_t* from, std::uint64_t (&to)[4]) noexcept {
+  constexpr std::uint64_t kPage = 4096;
+  const std::uint64_t start = reinterpret_cast<std::uint64_t>(from);
+  for (std::uint64_t& value : to) value = 0;
+  for (std::size_t i = 0; i < 4; ++i) {
+    const std::uint64_t last_byte = start + (i + 1) * sizeof(*from) - 1;
+    if (last_byte / kPage != start / kPage && !Readable(last_byte)) return;
+    to[i] = from[i];
+  }
+}
+
 }  // namespace
 
 const char* NativeKindName(NativeKind kind) noexcept {
@@ -286,7 +309,7 @@ void NativeTrace::ObserveHistogram(std::uint32_t source,
         slot.arg_count = static_cast<std::uint16_t>(count);
         std::memcpy(slot.sample_args, frame->args,
                     static_cast<std::size_t>(count) * sizeof(std::uint64_t));
-        std::memcpy(slot.sample_result, frame->result, sizeof(slot.sample_result));
+        CopyResult(frame->result, slot.sample_result);
         slot.calls.store(1, std::memory_order_release);
         return;
       }
@@ -358,7 +381,7 @@ void NativeTrace::PublishCall(std::uint64_t qpc, std::uint32_t handler_rva,
       std::min<std::int32_t>(frame->arg_count, 14));
   std::memcpy(event.args, frame->args,
               static_cast<std::size_t>(event.arg_count) * sizeof(std::uint64_t));
-  std::memcpy(event.result, frame->result, sizeof(event.result));
+  CopyResult(frame->result, event.result);
 
   const std::uint64_t index =
       burst_call_next_.fetch_add(1, std::memory_order_relaxed);
@@ -1028,7 +1051,7 @@ void NativeTrace::Observe(void* call_context, void* handler) noexcept {
       std::min<std::int32_t>(frame->arg_count, 6));
   std::memcpy(record.event.args, frame->args,
               record.event.arg_count * sizeof(std::uint64_t));
-  std::memcpy(record.event.result, frame->result, sizeof(record.event.result));
+  CopyResult(frame->result, record.event.result);
   record.sequence.store(index + 1, std::memory_order_release);
 }
 

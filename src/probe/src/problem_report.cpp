@@ -23,11 +23,16 @@ constexpr const char* kBeside[] = {"live_controls.json", "race_ai.json",
 constexpr char kStartLog[] = "probe.log";
 // Many times what crash_log.cpp writes. A damaged file can be of any size.
 constexpr std::size_t kLongestCrashLog = 256u * 1024u;
+// With the long logs switched on it has no limit, and five of them are kept.
+constexpr std::uintmax_t kLongestStartLog = 2u * 1024u * 1024u;
 
 std::string AboutCrash(const std::string& version, const std::string& stamp,
                        bool recorded) {
   return "Formula GTA " + version + ", packed after the game crashed (" + stamp +
          " UTC)\r\n\r\n"
+         "Formula GTA logs every crash of the game. Its code was running in "
+         "this one, so it\r\nmay be the cause, but this file does not say "
+         "that it is.\r\n\r\n"
          "In here:\r\n"
          "  crash.log             what crashed, and where in which program "
          "file;\r\n"
@@ -44,6 +49,33 @@ std::string AboutCrash(const std::string& version, const std::string& stamp,
          "game's memory.\r\n\r\n"
          "Attach the whole zip to your report and please say what you were doing "
          "when it\r\ncrashed, and whether it happens again.\r\n";
+}
+
+// Puts a crash that is not the mod's with the others, and the oldest out.
+bool KeepOther(const fs::path& data, const fs::path& crash_log,
+               const fs::path& start_log) {
+  const fs::path folder = data / kOtherCrashes;
+  const auto place = [&folder](int number, const char* name) {
+    return folder / (std::to_string(number) + "-" + name);
+  };
+  std::error_code error;
+  fs::create_directories(folder, error);
+  for (const char* name : {"crash.log", kStartLog}) {
+    fs::remove(place(kMostOtherCrashes, name), error);
+    for (int number = kMostOtherCrashes - 1; number > 0; --number) {
+      if (!fs::exists(place(number, name), error)) continue;
+      fs::rename(place(number, name), place(number + 1, name), error);
+    }
+  }
+  const std::uintmax_t size =
+      start_log.empty() ? 0 : fs::file_size(start_log, error);
+  if (!error && size != 0 && size <= kLongestStartLog) {
+    // A copy: a recording that the crash cut short needs it as well.
+    fs::copy_file(start_log, place(1, kStartLog),
+                  fs::copy_options::overwrite_existing, error);
+  }
+  fs::rename(crash_log, place(1, "crash.log"), error);
+  return !error;
 }
 
 std::string About(const std::string& version, const std::string& stamp) {
@@ -96,11 +128,14 @@ Unfinished KeepUnfinished(const fs::path& data) {
     file.close();
     // A crash elsewhere in the process is neither the mod's report to make nor
     // something to attach to an unrelated recording. Old logs are read the
-    // same way, so a report that rc.1 already offered cannot come back.
+    // same way, so a report that rc.1 already offered cannot come back. But the
+    // mod can have a part in one without being on the stack, so it is kept.
     if (crash::ReadLog(left.crash).ours) {
       left.any = true;
     } else {
       left.crash.clear();
+      left.other = KeepOther(data, folder / crash::kFileName,
+                             crashed ? data / kStartLog : fs::path());
       fs::remove(folder / crash::kFileName, error);
     }
   }
@@ -109,6 +144,12 @@ Unfinished KeepUnfinished(const fs::path& data) {
   }
   if (left.any && (crashed || !fs::exists(folder / kStartLog, error))) {
     fs::rename(data / kStartLog, folder / kStartLog, error);
+  }
+  if (!left.any) {
+    // A crash that is not the mod's only passed through. 1.1.0-rc.2 to 1.1.2 left
+    // these two behind. They go only when nothing is in them.
+    fs::remove(folder, error);
+    fs::remove(folder.parent_path(), error);
   }
   return left;
 }

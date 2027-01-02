@@ -71,11 +71,17 @@ more careful around you.
 IF SOMETHING IS WRONG
 - F12 does nothing: check that race_ai.dll is in the mods folder of the launcher
   you started, and in VODKA under Mods that it is switched on.
-- The game crashed because of the mod: start it again. The mod asks whether you
-  want to report it, and if you do, opens a filled-in form on GitHub in your
-  browser and the folder with the crash file, race_ai/reports. Drag the newest
+- The game crashed: start it again. The mod logs every crash of the game, no
+  matter what caused it, so a log from it does not mean that it is to blame. Only
+  when its own code was running at that moment does it ask whether you want to
+  report it. If you do, it opens a filled-in form on GitHub in your browser and
+  the folder with the crash file, race_ai/reports. Drag the newest
   formula-gta-crash zip into the form and submit it. After "Don't ask again",
   delete race_ai/no_crash_question.flag to be asked again.
+- If nothing asks, the mod's code was not running when the game crashed, so the
+  game itself or another mod is the likelier cause. The logs of the last five of
+  those are in race_ai/other_crashes. The line "where:" says in which program
+  file it happened.
 - To report a problem in a race: press F12, switch on "Record for a problem
   report", race until it happens, and switch it off again. That puts one zip into
   the folder race_ai/reports. Attach it to your report at

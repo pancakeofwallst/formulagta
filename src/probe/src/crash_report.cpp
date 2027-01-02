@@ -101,7 +101,8 @@ std::string IssueUrl(const Facts& facts, const std::string& file) {
   url += "&what=" +
          Encoded("The game crashed. What I was doing: \n\n```\n" +
                  Short(facts.what, 100) + "\nin " + Short(facts.where, 100) +
-                 "\nmod in the stack: " + (facts.ours ? "yes" : "no") + "\n");
+                 "\nmod in the stack: yes, so it may be the cause (it logs "
+                 "every crash)\n");
   const std::string end = Encoded("```\n");
   std::vector<std::string> lines{"other mods: " + Short(facts.others, 200)};
   for (const std::string& place : facts.stack) lines.push_back("  " + place);
