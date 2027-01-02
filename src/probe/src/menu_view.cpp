@@ -1,5 +1,7 @@
 #include "menu_view.hpp"
 
+#include "race_setup_view.hpp"
+
 #include "race_ai/core/driver_policy.hpp"
 
 #include <algorithm>
@@ -41,7 +43,7 @@ constexpr float kLevelsLeft =
     kRight - core::kDifficultyLevelCount * kLevelW -
     (core::kDifficultyLevelCount - 1) * kLevelGap;
 
-enum class Kind { kSwitch, kLevels, kFold, kSlider, kAction, kReport };
+enum class Kind { kSwitch, kLevels, kFold, kSlider, kAction, kPage, kReport };
 struct RowInfo {
   const char* label;
   Kind kind;
@@ -57,6 +59,7 @@ constexpr RowInfo kRows[kRowCount] = {
     {"Pace", Kind::kSlider, 72.0f},
     {"Aggression", Kind::kSlider, 72.0f},
     {"Reset to defaults", Kind::kAction, 52.0f},
+    {"Race setup", Kind::kPage, 46.0f},
     {"Record for a problem report", Kind::kReport, 46.0f},
 };
 
@@ -141,6 +144,9 @@ RowText DescribeRow(int row, const core::LiveMenuConfig& state, bool recording) 
                   ? "They race close and pass where there is room."
                   : "They follow closely and go for small gaps.",
               "This does not change how fast they are."};
+    case kRowSetup:
+      return {"Choose what the next race is like. Everything is as in the game until you",
+              "switch it on, and it counts for one race."};
     case kRowReport:
       if (recording) {
         return {"Recording. Race until you have seen the problem, then switch this off.",
@@ -285,6 +291,9 @@ core::LiveMenuConfig Apply(Screen* screen, Action action,
     case Kind::kAction:
       if (enter) next = defaults;
       break;
+    case Kind::kPage:
+      if (enter || direction > 0) screen->setup.open = true;
+      break;
     case Kind::kReport:
       screen->recording = enter ? !screen->recording : direction > 0;
       break;
@@ -359,7 +368,7 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
                                                 : kLeft;
     canvas->Text(kRows[row].label, label_x, label_y,
                  kind == Kind::kFold || kind == Kind::kSlider ||
-                         kind == Kind::kReport
+                         kind == Kind::kPage || kind == Kind::kReport
                      ? 21.0f
                      : 24.0f,
                  ink, 0, false);
@@ -432,6 +441,14 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
       case Kind::kAction:
         canvas->Text("Enter", kRight, label_y + 5.0f, 18.0f, kMuted, 2, false);
         break;
+      case Kind::kPage:
+        canvas->Text(SetupSummary(screen.setup).c_str(), kRight - 26.0f,
+                     label_y + 2.0f, 18.0f,
+                     screen.setup.phase == core::SetupPhase::kOff ? kMuted
+                                                                  : kGood,
+                     2, false);
+        DrawArrow(kRight - 14.0f, label_y + 7.0f, false, kAccent, canvas);
+        break;
       case Kind::kReport: {
         const std::uint32_t colour = screen.recording ? kBad : kOff;
         canvas->Rect(kRight - 74.0f, label_y + 9.0f, 14.0f, 14.0f, colour);
@@ -468,6 +485,11 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
     canvas->Text(screen.status.c_str(), kLeft, foot + 40.0f, 17.0f,
                  screen.status_is_error ? kBad : kAccent, 0, false);
   }
+}
+
+void DrawFrame(float height, const char* version, bool off, Canvas* canvas) {
+  DrawPanel(height, version, canvas);
+  if (off) canvas->Text(kOffText, kLeft, 82.0f, 17.0f, kBad, 0, false);
 }
 
 float CrashPanelHeight() {

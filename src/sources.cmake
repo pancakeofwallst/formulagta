@@ -4,6 +4,7 @@ set(race_ai_core_sources
   core/src/config.cpp
   core/src/controller.cpp
   core/src/corners.cpp
+  core/src/course_table.cpp
   core/src/curvature.cpp
   core/src/driver_policy.cpp
   core/src/fun_mode.cpp
@@ -15,6 +16,7 @@ set(race_ai_core_sources
   core/src/race_director.cpp
   core/src/race_feed.cpp
   core/src/race_session.cpp
+  core/src/race_setup.cpp
   core/src/fast_line.cpp
   core/src/gearbox.cpp
   core/src/mixed_grid.cpp
@@ -45,5 +47,6 @@ set(race_ai_probe_sources
   probe/src/menu_view.cpp
   probe/src/plugin.cpp
   probe/src/problem_report.cpp
+  probe/src/race_setup_view.cpp
   probe/src/report_zip.cpp
 )

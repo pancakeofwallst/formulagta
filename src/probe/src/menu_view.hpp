@@ -1,6 +1,7 @@
 #pragma once
 
 #include "race_ai/core/live_menu.hpp"
+#include "race_ai/core/race_setup.hpp"
 
 #include <cstdint>
 #include <string>
@@ -11,7 +12,7 @@ namespace race_ai::menu {
 
 inline constexpr float kPanelW = 760.0f;
 // With the sliders folded out, the tallest it gets.
-inline constexpr float kPanelMaxH = 926.0f;
+inline constexpr float kPanelMaxH = 972.0f;
 
 enum Row : int {
   kRowCatchup = 0,
@@ -23,11 +24,22 @@ enum Row : int {
   kRowPace,
   kRowAggression,
   kRowReset,
+  kRowSetup,
   kRowReport,
   kRowCount,
 };
 
 enum class Action { kUp, kDown, kLeft, kRight, kEnter, kReset };
+
+// The page "Race setup", see race_setup_view.hpp.
+struct SetupPage {
+  bool open = false;
+  int selected = 0;
+  core::RaceSetup setup{};
+  core::SetupPhase phase = core::SetupPhase::kOff;
+  std::string status;
+  bool status_is_error = false;
+};
 
 struct Screen {
   core::LiveMenuConfig state{};
@@ -38,6 +50,7 @@ struct Screen {
   // at every start of the game.
   bool recording = false;
   std::string course;
+  SetupPage setup;
   // The mod does nothing, because this is not the game it was made for.
   bool off = false;
   std::string status;
@@ -71,6 +84,8 @@ class Canvas {
 [[nodiscard]] float PanelHeight(const Screen& screen);
 
 void Draw(const Screen& screen, const char* version, Canvas* canvas);
+// The empty panel for a page of its own, and whether the mod is off.
+void DrawFrame(float height, const char* version, bool off, Canvas* canvas);
 
 // The question after a crash, in the same window.
 enum CrashChoice : int {
