@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.2.0-rc.1
+
+Not released yet, and not raced yet. For game build 1.0.2.1.
 
 - Medium, Easy and Very Easy are slower, so that the difference to Hard shows: a lap takes about 5, 9 and 13% longer, where
   it was 2, 5 and 10%. They brake earlier and corner more slowly, as before. Hard and Verstappen mode are unchanged. A pace
