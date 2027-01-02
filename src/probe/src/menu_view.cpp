@@ -193,7 +193,7 @@ constexpr char kOffText[] =
 
 constexpr const char* kCrashChoices[kCrashChoiceCount] = {
     "Report it on GitHub", "Not now", "Don't ask again"};
-constexpr float kCrashFirst = 318.0f;
+constexpr float kCrashFirst = 372.0f;
 constexpr float kCrashRowH = 50.0f;
 
 // The small arrow of the fold: right when closed, down when open.
@@ -488,14 +488,26 @@ void DrawCrash(const CrashScreen& screen, const char* version, Canvas* canvas) {
   canvas->Text(screen.what.c_str(), kLeft, 128.0f, 17.0f, kMuted, 0, false);
   canvas->Text(("in " + screen.where).c_str(), kLeft, 150.0f, 17.0f, kMuted, 0,
                false);
-  canvas->Text("The mod was involved, so a report would help us fix it.", kLeft,
-               184.0f, 18.0f, kAccent, 0, false);
+  // Whoever keeps the log gets asked about a crash, also when it is not theirs.
+  canvas->Text(
+      "Formula GTA logs every crash of the game, no matter what caused it.",
+      kLeft, 184.0f, 18.0f, kAccent, 0, false);
+  const char* const fair[] = {
+      "That alone does not make it the cause. Its code was running in this one, "
+      "so",
+      "we want to look, but the game, a driver or another mod can be behind it "
+      "too."};
+  float y = 214.0f;
+  for (const char* const line : fair) {
+    canvas->Text(line, kLeft, y, 17.0f, kText, 0, false);
+    y += 23.0f;
+  }
   const char* const lines[] = {
       "Reporting opens a form on GitHub in your browser, already filled in, and the",
       "folder with the crash file. Drag that file into the form and submit it there.",
       "You need a GitHub account, and anyone can read what you submit.",
       "The mod itself sends nothing."};
-  float y = 214.0f;
+  y += 8.0f;
   for (const char* const line : lines) {
     canvas->Text(line, kLeft, y, 17.0f, kMuted, 0, false);
     y += 23.0f;

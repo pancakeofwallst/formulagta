@@ -1,5 +1,7 @@
 #include "race_ai/probe/native_config_trace.hpp"
 
+#include "crash_log.hpp"
+
 #include <windows.h>
 #include <intrin.h>
 
@@ -128,6 +130,7 @@ bool ConfigTrace::SnapshotTable(std::uint64_t* hash,
 }
 
 void ConfigTrace::ObserveConsumer(bool bypassed) noexcept {
+  crash::NoteCatchUp(bypassed);
   const std::uint64_t call =
       consumer_calls_.fetch_add(1, std::memory_order_relaxed) + 1;
   if (bypassed) {
