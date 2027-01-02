@@ -55,6 +55,9 @@ class ConfigTrace {
                         std::uint32_t source_thread) noexcept;
   void ObserveWriter(void* target, void* config, bool suppress = false) noexcept;
   void ObserveConsumer(bool bypassed = false) noexcept;
+  // How many settings for a race's catch-up the game holds now, or -1 when that
+  // cannot be read.
+  int settings() const noexcept;
 
   std::size_t Drain(ConfigTraceEvent* out, std::size_t capacity) noexcept;
   std::uint64_t writers() const noexcept {
