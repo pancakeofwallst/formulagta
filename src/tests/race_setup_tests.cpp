@@ -42,6 +42,13 @@ void PushShort(Code* code, int value) {
   }
 }
 
+// Nobody else's, so that several runs at once do not disturb each other.
+std::filesystem::path Temporary(const char* name) {
+  static const std::string run = std::to_string(std::random_device{}());
+  return std::filesystem::temp_directory_path() /
+         ("formula_gta_" + run + "_" + name);
+}
+
 // A binary search over the courses, as a compiler makes one of a switch.
 Code Build(std::vector<CourseValue> rows, int otherwise, int spare = 0) {
   std::sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
@@ -321,8 +328,7 @@ void Storage() {
     CHECK(!ParseRaceSetup(bad));
   }
 
-  const auto folder =
-      std::filesystem::temp_directory_path() / "formula_gta_race_setup_tests";
+  const auto folder = Temporary("race_setup_tests");
   std::filesystem::remove_all(folder);
   std::filesystem::create_directories(folder);
   const auto file = folder / "race_setup.json";
@@ -351,8 +357,7 @@ void Storage() {
 }
 
 void WhenItCounts() {
-  const auto file =
-      std::filesystem::temp_directory_path() / "formula_gta_race_setup_test.json";
+  const auto file = Temporary("race_setup.json");
   std::filesystem::remove(file);
   RaceSetupDesk desk;
   (void)desk.Load(file);
