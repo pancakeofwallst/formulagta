@@ -76,6 +76,26 @@ Nearest FindNearest(const PlannedPath& path, const Vec3& at, Accept accept) {
   return nearest;
 }
 
+// Whether a marker is on a circuit after the last checkpoint known there and
+// before the first. With one known, that is the whole lap.
+bool AfterLastKnown(const PlannedPath& path, const std::vector<Vec3>& known,
+                    const Vec3& marker) {
+  const std::vector<CenterlineSample>& samples = path.centerline().samples;
+  const auto any = [](const CenterlineSample&) { return true; };
+  const std::size_t count = samples.size();
+  if (count == 0) return false;
+  const std::size_t last = FindNearest(path, known.back(), any).index;
+  const std::size_t first = FindNearest(path, known.front(), any).index;
+  const std::size_t stretch = last == first ? count : (first + count - last) % count;
+  for (std::size_t step = 1; step < stretch; ++step) {
+    const CenterlineSample& at = samples[(last + step) % count];
+    if (std::hypot(at.x - marker.x, at.y - marker.y) <= kMarkerDistanceM) {
+      return true;
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 std::vector<Vec3> RaceRecord::Checkpoints() const {
@@ -104,10 +124,11 @@ std::optional<RaceMarker> RaceRecord::EarlyCheckpoint() const {
   return early;
 }
 
-bool CheckpointsFit(const std::vector<Vec3>& known, bool closed,
+bool CheckpointsFit(const std::vector<Vec3>& known, const PlannedPath& path,
                     const RaceRecord& race, const CheckpointRule& rule) {
   const std::size_t count = known.size();
   if (count == 0) return true;
+  const bool closed = path.centerline().closed;
   const auto same = [&](std::size_t index, const Vec3& at) {
     return std::hypot(known[index].x - at.x, known[index].y - at.y) <=
            rule.same_m;
@@ -128,7 +149,17 @@ bool CheckpointsFit(const std::vector<Vec3>& known, bool closed,
           if (!closed) return false;
           next = 0;
         }
-        if (!same(next, marker.at)) return false;
+        if (!same(next, marker.at)) {
+          // One the list does not have. The next may be another, or the first.
+          // Nobody gets to a second one this soon after the start: then it is
+          // the race's own first, and the one before was left over from another.
+          if (next == 0 && !rule.complete &&
+              marker.t > race.start_t + kEarlyMarkerSec &&
+              AfterLastKnown(path, known, marker.at)) {
+            continue;
+          }
+          return false;
+        }
         at = next;
         continue;
       }

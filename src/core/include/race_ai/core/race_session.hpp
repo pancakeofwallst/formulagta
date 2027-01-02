@@ -63,26 +63,35 @@ struct RaceRecord {
 // courses have put theirs 5 m apart.
 inline constexpr double kSameCheckpointM = 3.0;
 // The game's racetrack data puts a checkpoint up to 9 m from where races announce
-// it (18 races on six circuits, 2026-12-20 and 21).
-inline constexpr double kSeededCheckpointM = 10.0;
+// it (18 races on six circuits, 2026-12-20 and 21), and one on Airport Run 10.04 m
+// (#11). With 10 m allowed, that one handed every race there to the game. Much more
+// would mix up courses: the second ones of Short Loop and Long Loop CCW are 13 m
+// apart.
+inline constexpr double kSeededCheckpointM = 12.0;
 
 // How strictly a race's announcements are held against a course's checkpoints.
 struct CheckpointRule {
   double same_m = kSameCheckpointM;
   // The race may leave the course's first checkpoint out.
   bool first_optional = false;
+  // The list has every checkpoint of the course. One learned from a race ends
+  // where the player stopped: that of Full Loop has the first of them only (#11).
+  bool complete = false;
 };
 // For a course seeded from the game's racetrack data. In races from A to B the
 // game leaves out the data's first checkpoint: Shoreline and Freeway Run both
 // announced the second one first (2026-12-25).
 [[nodiscard]] constexpr CheckpointRule SeededCheckpoints(bool closed) {
-  return CheckpointRule{kSeededCheckpointM, !closed};
+  return CheckpointRule{kSeededCheckpointM, !closed, true};
 }
 
 // Whether the checkpoints a race has announced so far are `known`, a course's own
 // in the order the game announces them. Every race there puts them in the very
-// same places, so two courses that share road still differ.
-[[nodiscard]] bool CheckpointsFit(const std::vector<Vec3>& known, bool closed,
+// same places, so two courses that share road still differ. On a circuit whose
+// list may have been cut short, others may follow the last one known, as long as
+// they are on `path` before it comes round to the first.
+[[nodiscard]] bool CheckpointsFit(const std::vector<Vec3>& known,
+                                  const PlannedPath& path,
                                   const RaceRecord& race,
                                   const CheckpointRule& rule = {});
 // Whether a race on that course began from a standing start, as far as its

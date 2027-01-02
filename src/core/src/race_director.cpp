@@ -162,9 +162,7 @@ bool RaceDirector::MarkersFit(const PlannedPath& path,
                               const std::vector<Vec3>& checkpoints,
                               const CheckpointRule& rule) const {
   const RaceRecord& race = session_.record();
-  if (!CheckpointsFit(checkpoints, path.centerline().closed, race, rule)) {
-    return false;
-  }
+  if (!CheckpointsFit(checkpoints, path, race, rule)) return false;
   for (const RaceMarker& marker : race.markers) {
     if (marker.t >= race.start_t && !MarkerOnPath(path, marker.at)) return false;
   }
