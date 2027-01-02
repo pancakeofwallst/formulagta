@@ -1,6 +1,7 @@
 #pragma once
 
 #include "race_ai/core/live_menu.hpp"
+#include "race_ai/core/race_setup.hpp"
 
 #include <cstdint>
 #include <string>
@@ -11,33 +12,54 @@ namespace race_ai::menu {
 
 inline constexpr float kPanelW = 760.0f;
 // With the sliders folded out, the tallest it gets.
-inline constexpr float kPanelMaxH = 926.0f;
+inline constexpr float kPanelMaxH = 1082.0f;
 
 enum Row : int {
   kRowCatchup = 0,
   kRowPolicy,
   kRowVerstappen,
   kRowFun,
+  kRowSlipstream,
+  kRowNitrous,
   kRowDifficulty,
   kRowTweaks,
   kRowPace,
   kRowAggression,
+  kRowCamera,
   kRowReset,
+  kRowSetup,
   kRowReport,
   kRowCount,
 };
 
 enum class Action { kUp, kDown, kLeft, kRight, kEnter, kReset };
 
+// The page "Race setup", see race_setup_view.hpp.
+struct SetupPage {
+  bool open = false;
+  int selected = 0;
+  core::RaceSetup setup{};
+  core::SetupPhase phase = core::SetupPhase::kOff;
+  // What this version can do. The rest has no row.
+  core::SetupParts parts{};
+  std::string status;
+  bool status_is_error = false;
+};
+
 struct Screen {
   core::LiveMenuConfig state{};
   int selected = 0;
   // The sliders under the difficulty are folded out.
   bool tweaks_open = false;
+  // The mod can change the view in this game. Without that there is no such row.
+  bool camera_works = false;
+  // The same for nitrous in opponents' cars.
+  bool nitrous_works = false;
   // Races are being recorded for a problem report. Never saved: it is off again
   // at every start of the game.
   bool recording = false;
   std::string course;
+  SetupPage setup;
   // The mod does nothing, because this is not the game it was made for.
   bool off = false;
   std::string status;
@@ -69,8 +91,13 @@ class Canvas {
 // Whether a row does anything now. The others are grey.
 [[nodiscard]] bool RowWorks(const core::LiveMenuConfig& state, int row);
 [[nodiscard]] float PanelHeight(const Screen& screen);
+// Shows or hides the row for the view, and never leaves a hidden one selected.
+void SetCameraWorks(Screen* screen, bool works);
+void SetNitrousWorks(Screen* screen, bool works);
 
 void Draw(const Screen& screen, const char* version, Canvas* canvas);
+// The empty panel for a page of its own, and whether the mod is off.
+void DrawFrame(float height, const char* version, bool off, Canvas* canvas);
 
 // The question after a crash, in the same window.
 enum CrashChoice : int {

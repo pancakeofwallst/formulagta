@@ -8,7 +8,7 @@ namespace {
 
 constexpr char kMagic[] = "RAITRK01";
 // Below this skill drivers are meant to be slower than the car.
-constexpr float kFullSkill = 0.95f;
+constexpr float kFullSkill = 0.995f;
 
 }  // namespace
 

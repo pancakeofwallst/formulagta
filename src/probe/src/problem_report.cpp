@@ -145,6 +145,12 @@ Unfinished KeepUnfinished(const fs::path& data) {
   if (left.any && (crashed || !fs::exists(folder / kStartLog, error))) {
     fs::rename(data / kStartLog, folder / kStartLog, error);
   }
+  if (!left.any) {
+    // A crash that is not the mod's only passed through. 1.1.0-rc.2 to 1.1.2 left
+    // these two behind. They go only when nothing is in them.
+    fs::remove(folder, error);
+    fs::remove(folder.parent_path(), error);
+  }
   return left;
 }
 

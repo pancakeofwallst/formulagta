@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.20)
 
 # The one place that holds the version. CMake takes digits only, so the rest stands in the label.
-project(formula_gta VERSION 1.1.2 LANGUAGES CXX)
-set(FORMULA_GTA_LABEL "")
+project(formula_gta VERSION 1.2.0 LANGUAGES CXX)
+set(FORMULA_GTA_LABEL "-rc.1")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

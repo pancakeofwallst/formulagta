@@ -1,5 +1,6 @@
 #pragma once
 
+#include "race_ai/core/bike_ride.hpp"
 #include "race_ai/core/car_grip.hpp"
 #include "race_ai/core/physics_level.hpp"
 #include "race_ai/core/driver_policy.hpp"
@@ -392,9 +393,11 @@ struct TrackGuideConfig {
   double calm_game_drivers = 0.0;
   // A test: hold only half of them, so that one race compares the two.
   bool calm_half_test = false;
-  // Let our drivers ride motorcycles too. Off, the game keeps them: nothing here
-  // was made for two wheels.
+  // Plan how fast the game's riders go (BikeRideConfig): Fun mode reaches them and
+  // they slow for what stands in their way. Steering, balance and pedals stay the
+  // game's either way, and no motorcycle is ever driven as a car.
   bool drive_bikes = false;
+  BikeRideConfig bike;
   // Write down everything the game's own code was seen doing: about 1 GB for
   // seven races. Read when the game starts.
   bool engine_logs = false;

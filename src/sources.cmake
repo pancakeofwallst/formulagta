@@ -1,9 +1,12 @@
 # Written by the export from the development project.
 set(race_ai_core_sources
+  core/src/aerodynamics.cpp
+  core/src/bike_ride.cpp
   core/src/car_grip.cpp
   core/src/config.cpp
   core/src/controller.cpp
   core/src/corners.cpp
+  core/src/course_table.cpp
   core/src/curvature.cpp
   core/src/driver_policy.cpp
   core/src/fun_mode.cpp
@@ -12,16 +15,20 @@ set(race_ai_core_sources
   core/src/live_menu.cpp
   core/src/path.cpp
   core/src/project.cpp
+  core/src/race_camera.cpp
   core/src/race_director.cpp
   core/src/race_feed.cpp
   core/src/race_session.cpp
+  core/src/race_setup.cpp
   core/src/fast_line.cpp
   core/src/gearbox.cpp
   core/src/mixed_grid.cpp
+  core/src/nitrous.cpp
   core/src/racing_line.cpp
   core/src/road_manners.cpp
   core/src/road_objects.cpp
   core/src/rng.cpp
+  core/src/slipstream.cpp
   core/src/speed_profile.cpp
   core/src/stability_governor.cpp
   core/src/track.cpp
@@ -43,7 +50,11 @@ set(race_ai_probe_sources
   probe/src/interpreter_tap.cpp
   probe/src/max_sound.cpp
   probe/src/menu_view.cpp
+  probe/src/nitrous_trace.cpp
   probe/src/plugin.cpp
   probe/src/problem_report.cpp
+  probe/src/race_camera.cpp
+  probe/src/race_setup_view.cpp
   probe/src/report_zip.cpp
+  probe/src/slipstream_switch.cpp
 )

@@ -131,16 +131,19 @@ and count at once, even in the middle of a race.
 | **Better Drivers** | On: the mod drives your opponents. Off: the game does, as if the mod's drivers were not there. |
 | **Verstappen mode** | See below. Needs catch-up to be disabled. |
 | **Fun mode** | Drivers ahead of you ease off until you catch them. [See below](#fun-mode). Off unless you switch it on. |
+| **Slipstream** | A try-out of the game's own slipstream, which it normally leaves off. Counts for you, your opponents and traffic alike, during races only. Off unless you switch it on. |
 | **Difficulty** | How quick your opponents are. See the next table. |
 | **Fine-tune** | Two sliders. *Pace* is the difficulty in small steps. *Aggression* is how closely they race you; it does not make them faster. |
+| **Race camera** | *Cockpit* shows your races through your driver's eyes, with the game's own first-person view. Off unless you choose it. The row is missing when the mod does not recognise that part of your game. |
+| **Race setup** | A wet road for your next race, without rain. It counts for one race and is off at every start of the game. |
 | **Record for a problem report** | Off unless you switch it on. See [Something wrong?](#something-wrong) |
 
 | Difficulty | A lap takes about |
 | --- | --- |
 | **Hard** | as long as the drivers need at their best, in honest cars |
-| **Medium** (where you start) | 2% longer |
-| **Easy** | 5% longer |
-| **Very Easy** | 10% longer |
+| **Medium** (where you start) | 5% longer |
+| **Easy** | 9% longer |
+| **Very Easy** | 13% longer |
 
 They get slower the way a person would: they brake earlier and take corners more slowly.
 
@@ -159,7 +162,8 @@ For close races rather than fair ones. It keeps the game's rubber banding off an
   differs from course to course.
 - **Drivers far ahead ease off twice as much.** From 5 seconds up the road it rises, up to about 20% of a lap from 8 seconds on,
   so that the field closes up and you can come back from a crash. Once they are within reach they race as above. In races on the
-  Intermediate Loop it really cost them about 13% of a lap far ahead and about 6% closer to you.
+  Intermediate Loop it really cost them about 13% of a lap far ahead and about 6% closer to you. Nobody gives away more than
+  about 20% in all, difficulty included.
 - **Drivers behind you** race at the difficulty you chose. They are never sped up to reach you.
 - **Drivers you pass** get back up to speed over about 25 seconds, so that you have a moment to get away.
 
@@ -196,7 +200,8 @@ These have a practised line:
 
 - Now and then a driver overdoes it and spins. That is the price of driving near the limit; if it happens at the same place
   every time, please report it.
-- On Medium the difference to Hard is small and does not show in every race.
+- How much slower Medium is than Hard differs from course to course. It is least where a
+  race is mostly flat out, as on The Tunnel and Freeway Run.
 - The first wet race on a course is the most careful one, because the drivers learn each car's grip in the wet afresh.
 - A car that crashed far away from you and was put back on the track by the game sometimes crawls along until you come near.
 - Fun mode has been raced on one course so far, the Intermediate Loop. With the field closer together, cars may touch more often.

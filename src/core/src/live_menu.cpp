@@ -23,6 +23,14 @@ bool UnitNumber(const JsonValue& value, double* out) {
   return true;
 }
 
+// What UnitNumber accepts, whatever the number is.
+std::string UnitText(double value) {
+  if (!(value >= 0.0)) value = 0.0;
+  char text[16]{};
+  std::snprintf(text, sizeof(text), "%.2f", value > 1.0 ? 1.0 : value);
+  return text;
+}
+
 }  // namespace
 
 bool FunModeCounts(const LiveMenuConfig& config) {
@@ -74,6 +82,19 @@ LiveMenuParseResult ParseLiveMenuStorage(std::string_view text,
     if (!fun->IsBool()) return Invalid("funMode must be a boolean");
     result.config.fun_mode = fun->AsBool();
   }
+  if (const JsonValue* wake = entry->Find("slipstream"); wake != nullptr) {
+    if (!wake->IsString()) return Invalid("slipstream must be a string");
+    result.config.slipstream = SlipstreamFromName(wake->AsString());
+  }
+  if (const JsonValue* nitrous = entry->Find("opponentNitrous");
+      nitrous != nullptr) {
+    if (!nitrous->IsString()) return Invalid("opponentNitrous must be a string");
+    result.config.opponent_nitrous = OpponentNitrousFromName(nitrous->AsString());
+  }
+  if (const JsonValue* camera = entry->Find("raceCamera"); camera != nullptr) {
+    if (!camera->IsString()) return Invalid("raceCamera must be a string");
+    result.config.race_camera = RaceCameraFromKey(camera->AsString());
+  }
   result.status = LiveMenuParseStatus::kOk;
   result.config.enabled = enabled->AsBool();
   result.config.native_catchup_disabled = catchup->AsBool();
@@ -81,16 +102,26 @@ LiveMenuParseResult ParseLiveMenuStorage(std::string_view text,
 }
 
 std::string SerializeLiveMenuStorage(const LiveMenuConfig& config) {
-  char text[256]{};
-  std::snprintf(
-      text, sizeof(text),
-      "{\"live_controls\":{\"enabled\":%s,\"skill\":%.2f,"
-      "\"verstappen\":%s,\"funMode\":%s,"
-      "\"aggression\":%.2f,\"nativeCatchUpDisabled\":%s}}\n",
-      config.enabled ? "true" : "false", config.skill,
-      config.extra_speed ? "true" : "false",
-      config.fun_mode ? "true" : "false", config.aggression,
-      config.native_catchup_disabled ? "true" : "false");
+  // Grows with its keys: a buffer of a fixed size would cut the file off.
+  const auto flag = [](bool on) { return on ? "true" : "false"; };
+  std::string text = "{\"live_controls\":{";
+  text.append("\"enabled\":").append(flag(config.enabled));
+  text.append(",\"skill\":").append(UnitText(config.skill));
+  text.append(",\"verstappen\":").append(flag(config.extra_speed));
+  text.append(",\"funMode\":").append(flag(config.fun_mode));
+  text.append(",\"slipstream\":\"")
+      .append(SlipstreamName(config.slipstream))
+      .append("\"");
+  text.append(",\"opponentNitrous\":\"")
+      .append(OpponentNitrousName(config.opponent_nitrous))
+      .append("\"");
+  text.append(",\"aggression\":").append(UnitText(config.aggression));
+  text.append(",\"nativeCatchUpDisabled\":")
+      .append(flag(config.native_catchup_disabled));
+  text.append(",\"raceCamera\":\"")
+      .append(RaceCameraKey(config.race_camera))
+      .append("\"");
+  text.append("}}\n");
   return text;
 }
 

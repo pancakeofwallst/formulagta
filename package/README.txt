@@ -37,12 +37,20 @@ Press F12 in the game. Arrow keys choose and change, R resets, F12 closes.
                         crash. Those behind keep the pace of the difficulty. Nobody
                         gets extra speed or grip.
                         Only where the mod drives your opponents.
+  Slipstream            A try-out of the game's own slipstream, which it normally
+                        leaves off. For you, your opponents and traffic alike,
+                        during races only. Off unless you switch it on.
   Difficulty            Very Easy, Easy, Medium (the start) or Hard. Hard is as fast
-                        as the drivers get in honest cars. A lap takes about 2%
-                        longer on Medium, 5% on Easy, 10% on Very Easy.
+                        as the drivers get in honest cars. A lap takes about 5%
+                        longer on Medium, 9% on Easy, 13% on Very Easy.
   Fine-tune             Folds out two sliders. Pace is the difficulty in small
                         steps. Aggression is how closely they race you; it does not
                         change their speed.
+  Race camera           Cockpit shows your races in the game's own first-person
+                        view. If the row is missing, the mod did not recognise
+                        that part of your game.
+  Race setup            A wet road for your next race. It counts for one race and
+                        is off at every start of the game.
 Changes count at once, also in the middle of a race.
 
 

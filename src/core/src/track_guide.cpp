@@ -2496,6 +2496,10 @@ TrackGuideConfig TrackGuideConfigFromJson(const JsonValue& value,
                    &base.calm_game_drivers);
   ReadTuningBool(value, "calmHalfTest", &base.calm_half_test);
   ReadTuningBool(value, "driveBikes", &base.drive_bikes);
+  ReadTuningNumber(value, "bikeWreckCaution", 0.0, 1.0,
+                   &base.bike.wreck_caution);
+  ReadTuningNumber(value, "bikeBrakeMps2", 2.0, 12.0, &base.bike.brake_mps2);
+  ReadTuningNumber(value, "bikeSideRoomM", 0.0, 3.0, &base.bike.side_room_m);
   ReadTuningBool(value, "engineLogs", &base.engine_logs);
   ReadTuningBool(value, "keepLogs", &base.keep_logs);
   ReadTuningNumber(value, "wetRoadTest", -1.0, 1.0, &base.wet_road_test);

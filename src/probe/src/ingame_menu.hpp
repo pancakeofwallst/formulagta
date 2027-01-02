@@ -1,6 +1,7 @@
 #pragma once
 
 #include "race_ai/core/live_menu.hpp"
+#include "race_ai/core/race_setup.hpp"
 
 #include <windows.h>
 
@@ -27,10 +28,22 @@ class IngameMenuRuntime final {
   void SetStoragePath(const std::wstring& path);
   void SetSnapshot(const race_ai::core::LiveMenuConfig& snapshot);
   void SetDefaults(const race_ai::core::LiveMenuConfig& defaults);
+  // What the page "Race setup" works on. Before Start; it must outlive this.
+  void SetRaceSetup(race_ai::core::RaceSetupDesk* desk) { race_setup_ = desk; }
   // Which course is being raced and who is driving it.
   void SetCourseStatus(const std::string& status);
   // The mod does nothing, because this is not the game it was made for.
   void SetOff(bool off) noexcept { off_.store(off, std::memory_order_release); }
+
+  // The mod can change the view while racing, so there is a row for it.
+  void SetCameraWorks(bool works) noexcept {
+    camera_works_.store(works, std::memory_order_release);
+  }
+
+  // The same for nitrous in opponents' cars.
+  void SetNitrousWorks(bool works) noexcept {
+    nitrous_works_.store(works, std::memory_order_release);
+  }
 
   // The player wants races recorded for a problem report. Off at every start.
   [[nodiscard]] bool report_wanted() const noexcept {
@@ -97,6 +110,7 @@ class IngameMenuRuntime final {
   std::string crash_log_;
   std::filesystem::path crash_zip_;
 
+  race_ai::core::RaceSetupDesk* race_setup_ = nullptr;
   HMODULE module_ = nullptr;
   std::thread thread_;
   HANDLE stop_event_ = nullptr;
@@ -110,4 +124,6 @@ class IngameMenuRuntime final {
   std::atomic<std::uint64_t> report_news_{0};
   std::atomic<bool> crash_waiting_{false};
   std::atomic<bool> off_{false};
+  std::atomic<bool> camera_works_{false};
+  std::atomic<bool> nitrous_works_{false};
 };

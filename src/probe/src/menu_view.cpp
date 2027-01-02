@@ -1,5 +1,7 @@
 #include "menu_view.hpp"
 
+#include "race_setup_view.hpp"
+
 #include "race_ai/core/driver_policy.hpp"
 
 #include <algorithm>
@@ -41,7 +43,10 @@ constexpr float kLevelsLeft =
     kRight - core::kDifficultyLevelCount * kLevelW -
     (core::kDifficultyLevelCount - 1) * kLevelGap;
 
-enum class Kind { kSwitch, kLevels, kFold, kSlider, kAction, kReport };
+enum class Kind {
+  kSwitch, kChoice, kNitrous, kLevels, kFold, kSlider, kCamera, kAction, kPage,
+  kReport
+};
 struct RowInfo {
   const char* label;
   Kind kind;
@@ -52,13 +57,40 @@ constexpr RowInfo kRows[kRowCount] = {
     {"Better Drivers", Kind::kSwitch, 60.0f},
     {"Verstappen mode", Kind::kSwitch, 60.0f},
     {"Fun mode", Kind::kSwitch, 60.0f},
+    {"Slipstream", Kind::kChoice, 60.0f},
+    {"Opponent nitrous", Kind::kNitrous, 46.0f},
     {"Difficulty", Kind::kLevels, 60.0f},
     {"Fine-tune", Kind::kFold, 50.0f},
     {"Pace", Kind::kSlider, 72.0f},
     {"Aggression", Kind::kSlider, 72.0f},
+    {"Race camera", Kind::kCamera, 50.0f},
     {"Reset to defaults", Kind::kAction, 52.0f},
+    {"Race setup", Kind::kPage, 46.0f},
     {"Record for a problem report", Kind::kReport, 46.0f},
 };
+
+// For %g, which then leaves out a decimal that is zero. A step of the slider is
+// seldom a whole percent of a lap.
+double OneDecimal(double value) { return std::round(value * 10.0) / 10.0; }
+
+// The menu is sized for its tallest. A row more needs a larger kPanelMaxH, and
+// above 1036 everything on a 1080-line screen gets smaller.
+// The row for nitrous is not always there. While it is, the big rows make room
+// for it, so that nothing gets smaller because of it.
+constexpr float kBigRow = 60.0f;
+constexpr float kBigRowPacked = 52.0f;
+constexpr float HeightOf(int row, bool nitrous) {
+  if (row == kRowNitrous && !nitrous) return 0.0f;
+  return nitrous && kRows[row].height == kBigRow ? kBigRowPacked
+                                                 : kRows[row].height;
+}
+constexpr float TallestPanel(bool nitrous) {
+  float height = kFirstRow + kAboutH + kFootH;
+  for (int row = 0; row < kRowCount; ++row) height += HeightOf(row, nitrous);
+  return height;
+}
+static_assert(TallestPanel(false) <= kPanelMaxH);
+static_assert(TallestPanel(true) <= kPanelMaxH);
 
 double Round2(double value) { return std::round(value * 100.0) / 100.0; }
 
@@ -97,6 +129,10 @@ RowText DescribeRow(int row, const core::LiveMenuConfig& state, bool recording) 
     if (!state.enabled) {
       return {"Turn Better Drivers on first.", "Until then the game drives your opponents, as without the mod."};
     }
+    if (row == kRowNitrous) {
+      return {"Verstappen mode is on. It has extra speed of its own, so this has no say.",
+              "It is still here when you switch the mode off."};
+    }
     return {"Verstappen mode is on, so this has no say.",
             "It is still here when you switch the mode off."};
   }
@@ -120,6 +156,23 @@ RowText DescribeRow(int row, const core::LiveMenuConfig& state, bool recording) 
               "until you catch them. Those behind race as the difficulty says, and nobody gets",
               "extra speed or grip. Drivers you pass get back up to speed bit by bit.",
               "It works best with opponents about as fast as you."};
+    case kRowSlipstream:
+      if (state.slipstream == core::Slipstream::kOff) {
+        return {"Off: the mod leaves the slipstream to the game, which normally has it off.",
+                "Switch this on to be pulled along behind another car on the straights."};
+      }
+      return {"The game's own slipstream, which is normally off. It counts for you, your",
+              "opponents and traffic alike, and only during a race. This is a try-out: how",
+              "much it pulls is still being measured. Corners should feel the same as before."};
+    case kRowNitrous:
+      if (state.opponent_nitrous == core::OpponentNitrous::kOff) {
+        return {"Off: the mod gives opponents no nitrous or KERS, even when your own car has it.",
+                "Like mine: they get the same upgrade as the car you race in."};
+      }
+      return {"If your car has nitrous or KERS, every opponent has the same: as strong as yours,",
+              "as much of it, and it runs out and refills as yours does. If your car has none,",
+              "nobody has. They use it on straights with room ahead, and never in the wet.",
+              "Apart from that, nothing about their cars is changed."};
     case kRowDifficulty:
     case kRowPace:
       if (loss < 0.005) {
@@ -127,9 +180,9 @@ RowText DescribeRow(int row, const core::LiveMenuConfig& state, bool recording) 
                 "They earn it: nothing about their cars is changed."};
       }
       std::snprintf(text, sizeof(text),
-                    "Opponents take about %.0f%% longer for a lap: %.1f s on a "
+                    "Opponents take about %g%% longer for a lap: %.1f s on a "
                     "90 s lap.",
-                    loss * 100.0, loss * 90.0);
+                    OneDecimal(loss * 100.0), loss * 90.0);
       return {text, "They brake earlier and corner slower, just as cleanly."};
     case kRowTweaks:
       return {"Two sliders for those who want it exactly their way:",
@@ -141,6 +194,18 @@ RowText DescribeRow(int row, const core::LiveMenuConfig& state, bool recording) 
                   ? "They race close and pass where there is room."
                   : "They follow closely and go for small gaps.",
               "This does not change how fast they are."};
+    case kRowCamera:
+      if (state.race_camera == core::RaceCamera::kCockpit) {
+        return {"Cockpit: you see the race through your driver's eyes.",
+                "It is the game's own first-person view. It comes on when you race. Your usual",
+                "camera is back after the race, when you get out, or when you switch this off.",
+                "Where the game holds the camera itself, the game comes first."};
+      }
+      return {"The game's own cameras, as without the mod.",
+              "Cockpit shows your races through your driver's eyes."};
+    case kRowSetup:
+      return {"Choose what the next race is like. Everything is as in the game until you",
+              "switch it on, and it counts for one race."};
     case kRowReport:
       if (recording) {
         return {"Recording. Race until you have seen the problem, then switch this off.",
@@ -159,7 +224,8 @@ std::string PaceText(const core::LiveMenuConfig& state) {
   const double loss = core::LapLossForSkill(state.skill);
   if (loss < 0.005) return "Full";
   char text[40];
-  std::snprintf(text, sizeof(text), "Laps %.0f%% longer", loss * 100.0);
+  std::snprintf(text, sizeof(text), "Laps %g%% longer",
+                OneDecimal(loss * 100.0));
   return text;
 }
 
@@ -215,7 +281,8 @@ void DrawArrow(float x, float y, bool open, std::uint32_t colour,
 bool RowWorks(const core::LiveMenuConfig& state, int row) {
   if (row == kRowCatchup) return !core::FunModeCounts(state);
   if (row == kRowVerstappen || row == kRowAggression) return state.enabled;
-  if (row == kRowDifficulty || row == kRowPace || row == kRowFun) {
+  if (row == kRowDifficulty || row == kRowPace || row == kRowFun ||
+      row == kRowNitrous) {
     return state.enabled && !state.extra_speed;
   }
   return true;
@@ -223,8 +290,9 @@ bool RowWorks(const core::LiveMenuConfig& state, int row) {
 
 float RowHeight(const Screen& screen, int row) {
   const bool hidden =
-      !screen.tweaks_open && (row == kRowPace || row == kRowAggression);
-  return hidden ? 0.0f : kRows[row].height;
+      (!screen.tweaks_open && (row == kRowPace || row == kRowAggression)) ||
+      (!screen.camera_works && row == kRowCamera);
+  return hidden ? 0.0f : HeightOf(row, screen.nitrous_works);
 }
 
 float RowTop(const Screen& screen, int row) {
@@ -235,6 +303,18 @@ float RowTop(const Screen& screen, int row) {
 
 float PanelHeight(const Screen& screen) {
   return RowTop(screen, kRowCount) + kAboutH + kFootH;
+}
+
+void SetCameraWorks(Screen* screen, bool works) {
+  screen->camera_works = works;
+  if (!works && screen->selected == kRowCamera) screen->selected = kRowReset;
+}
+
+void SetNitrousWorks(Screen* screen, bool works) {
+  screen->nitrous_works = works;
+  if (!works && screen->selected == kRowNitrous) {
+    screen->selected = kRowSlipstream;
+  }
 }
 
 int RowAt(const Screen& screen, float x, float y) {
@@ -268,6 +348,18 @@ core::LiveMenuConfig Apply(Screen* screen, Action action,
       *on = !*on;
       break;
     }
+    case Kind::kChoice: {
+      const int step = enter || direction > 0 ? 1 : core::kSlipstreamChoices - 1;
+      next.slipstream = static_cast<core::Slipstream>(
+          (static_cast<int>(next.slipstream) + step) % core::kSlipstreamChoices);
+      break;
+    }
+    case Kind::kNitrous:  // Two choices, so every way leads to the other one.
+      next.opponent_nitrous =
+          next.opponent_nitrous == core::OpponentNitrous::kOff
+              ? core::OpponentNitrous::kLikeMine
+              : core::OpponentNitrous::kOff;
+      break;
     case Kind::kLevels:
       if (!enter) {
         const int level = core::NextDifficulty(next.skill, direction);
@@ -282,8 +374,16 @@ core::LiveMenuConfig Apply(Screen* screen, Action action,
         SetSlider(row, SliderValue(row, next) + 0.05 * direction, &next);
       }
       break;
+    case Kind::kCamera:  // Two views, so every way leads to the other one.
+      next.race_camera = next.race_camera == core::RaceCamera::kGame
+                             ? core::RaceCamera::kCockpit
+                             : core::RaceCamera::kGame;
+      break;
     case Kind::kAction:
       if (enter) next = defaults;
+      break;
+    case Kind::kPage:
+      if (enter || direction > 0) OpenSetup(&screen->setup);
       break;
     case Kind::kReport:
       screen->recording = enter ? !screen->recording : direction > 0;
@@ -338,7 +438,7 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
     // Ties the sliders to the row they belong to.
     const float top = RowTop(screen, kRowPace);
     canvas->Rect(kLeft + 6.0f, top, 2.0f,
-                 RowTop(screen, kRowReset) - top - 14.0f, kTrack);
+                 RowTop(screen, kRowCamera) - top - 14.0f, kTrack);
   }
   for (int row = 0; row < kRowCount; ++row) {
     const float tall = RowHeight(screen, row);
@@ -359,6 +459,8 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
                                                 : kLeft;
     canvas->Text(kRows[row].label, label_x, label_y,
                  kind == Kind::kFold || kind == Kind::kSlider ||
+                         kind == Kind::kCamera || kind == Kind::kNitrous ||
+                         kind == Kind::kPage ||
                          kind == Kind::kReport
                      ? 21.0f
                      : 24.0f,
@@ -376,6 +478,21 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
         canvas->Text(on ? "ON" : "OFF", kRight, label_y, 24.0f, colour, 2, true);
         break;
       }
+      case Kind::kChoice: {
+        const bool on = state.slipstream != core::Slipstream::kOff;
+        canvas->Text(on ? "GAME'S OWN" : "OFF", kRight, label_y, 24.0f,
+                     on ? kGood : kOff, 2, true);
+        break;
+      }
+      case Kind::kNitrous: {
+        const bool on = state.opponent_nitrous != core::OpponentNitrous::kOff;
+        canvas->Text(on ? "LIKE MINE" : "OFF", kRight, label_y, 21.0f,
+                     !works ? kDead
+                     : on   ? kGood
+                            : kOff,
+                     2, true);
+        break;
+      }
       case Kind::kLevels: {
         const int chosen = core::DifficultyLevelFor(state.skill);
         for (int level = 0; level < core::kDifficultyLevelCount; ++level) {
@@ -385,7 +502,7 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
           canvas->Rect(left, y + 11.0f, kLevelW, tall - 22.0f,
                        mine && works ? kAccent : kTrack);
           canvas->Text(core::kDifficultyLevels[level].name,
-                       left + kLevelW * 0.5f, y + 17.0f, 19.0f,
+                       left + kLevelW * 0.5f, y + (tall - 26.0f) * 0.5f, 19.0f,
                        !works  ? kDead
                        : mine ? kPanelInk
                               : kText,
@@ -429,8 +546,22 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
                      bar_y - 6.0f, 10.0f, 20.0f, ink);
         break;
       }
+      case Kind::kCamera: {
+        const bool cockpit = state.race_camera == core::RaceCamera::kCockpit;
+        canvas->Text(cockpit ? "Cockpit" : "Game's own", kRight, label_y, 21.0f,
+                     cockpit ? kGood : kOff, 2, true);
+        break;
+      }
       case Kind::kAction:
         canvas->Text("Enter", kRight, label_y + 5.0f, 18.0f, kMuted, 2, false);
+        break;
+      case Kind::kPage:
+        canvas->Text(SetupSummary(screen.setup).c_str(), kRight - 26.0f,
+                     label_y + 2.0f, 18.0f,
+                     screen.setup.phase == core::SetupPhase::kOff ? kMuted
+                                                                  : kGood,
+                     2, false);
+        DrawArrow(kRight - 14.0f, label_y + 7.0f, false, kAccent, canvas);
         break;
       case Kind::kReport: {
         const std::uint32_t colour = screen.recording ? kBad : kOff;
@@ -449,7 +580,9 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
     canvas->Text(about[at].c_str(), kLeft,
                  bottom + 25.0f * static_cast<float>(line), 18.0f,
                  line == 0 || screen.selected == kRowVerstappen ||
-                         screen.selected == kRowFun
+                         screen.selected == kRowFun ||
+                         screen.selected == kRowSlipstream ||
+                         screen.selected == kRowNitrous
                      ? kText
                      : kMuted,
                  0, false);
@@ -468,6 +601,11 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
     canvas->Text(screen.status.c_str(), kLeft, foot + 40.0f, 17.0f,
                  screen.status_is_error ? kBad : kAccent, 0, false);
   }
+}
+
+void DrawFrame(float height, const char* version, bool off, Canvas* canvas) {
+  DrawPanel(height, version, canvas);
+  if (off) canvas->Text(kOffText, kLeft, 82.0f, 17.0f, kBad, 0, false);
 }
 
 float CrashPanelHeight() {

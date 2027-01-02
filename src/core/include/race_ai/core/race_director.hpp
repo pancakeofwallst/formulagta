@@ -84,6 +84,11 @@ class RaceDirector {
   void Poll(double now);
 
   [[nodiscard]] bool race_active() const { return session_.active(); }
+  // What was seen of the latest race so far, or null before the first. When it
+  // began tells one race from the next.
+  [[nodiscard]] const RaceRecord* latest_race() const {
+    return session_.active() ? &session_.record() : nullptr;
+  }
   [[nodiscard]] std::size_t courses() const { return courses_.size(); }
   // One line for people: which course this is and who is driving it.
   [[nodiscard]] const std::string& status() const { return status_; }

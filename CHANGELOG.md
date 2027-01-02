@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.0-rc.1
+
+Not released yet, and not raced yet. For game build 1.0.2.1.
+
+- Medium, Easy and Very Easy are slower, so that the difference to Hard shows: a lap takes about 5, 9 and 13% longer, where
+  it was 2, 5 and 10%. They brake earlier and corner more slowly, as before. Hard and Verstappen mode are unchanged. A pace
+  of your own below full is slower too, and so are the game's own drivers in dirt and motorcycle races.
+- Slipstream, off unless you switch it on: a try-out of the game's own slipstream, which it normally leaves off. It counts
+  for you, your opponents and traffic alike, and only during a race. How much it pulls is still being measured.
+- Race camera, off unless you choose Cockpit: you see your races in the game's own first-person view.
+- Race setup: a wet road for your next race, without rain. Starting that race over keeps it.
+- For testing, `driveBikes` in `race_ai/track_guide.json` lets Fun mode and a look-out for fallen bikes reach the game's
+  motorcycle riders. It is off, and the mod no longer drives a motorcycle as if it were a car when it is on.
+- After a crash in which the mod's code was not running, no empty `race_ai/reports/recording` folder stays behind. Empty ones
+  from earlier versions go at the next start.
+- With the long logs on, the mod no longer reads past the end of what a function of the game gave back.
+
 ## 1.1.2
 
 Fixes for 1.1.1, for game build 1.0.2.1.
