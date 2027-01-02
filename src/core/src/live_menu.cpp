@@ -23,6 +23,12 @@ bool UnitNumber(const JsonValue& value, double* out) {
   return true;
 }
 
+std::string TwoDecimals(double value) {
+  char text[400];  // The largest number there is has 309 digits.
+  std::snprintf(text, sizeof(text), "%.2f", value);
+  return text;
+}
+
 }  // namespace
 
 bool FunModeCounts(const LiveMenuConfig& config) {
@@ -74,6 +80,10 @@ LiveMenuParseResult ParseLiveMenuStorage(std::string_view text,
     if (!fun->IsBool()) return Invalid("funMode must be a boolean");
     result.config.fun_mode = fun->AsBool();
   }
+  if (const JsonValue* wake = entry->Find("slipstream"); wake != nullptr) {
+    if (!wake->IsString()) return Invalid("slipstream must be a string");
+    result.config.slipstream = SlipstreamFromName(wake->AsString());
+  }
   result.status = LiveMenuParseStatus::kOk;
   result.config.enabled = enabled->AsBool();
   result.config.native_catchup_disabled = catchup->AsBool();
@@ -81,16 +91,21 @@ LiveMenuParseResult ParseLiveMenuStorage(std::string_view text,
 }
 
 std::string SerializeLiveMenuStorage(const LiveMenuConfig& config) {
-  char text[256]{};
-  std::snprintf(
-      text, sizeof(text),
-      "{\"live_controls\":{\"enabled\":%s,\"skill\":%.2f,"
-      "\"verstappen\":%s,\"funMode\":%s,"
-      "\"aggression\":%.2f,\"nativeCatchUpDisabled\":%s}}\n",
-      config.enabled ? "true" : "false", config.skill,
-      config.extra_speed ? "true" : "false",
-      config.fun_mode ? "true" : "false", config.aggression,
-      config.native_catchup_disabled ? "true" : "false");
+  // As long as it has to be: a cut text would be thrown away as broken.
+  const auto flag = [](bool on) { return on ? "true" : "false"; };
+  std::string text = "{\"live_controls\":{\"enabled\":";
+  text += flag(config.enabled);
+  text += ",\"skill\":" + TwoDecimals(config.skill);
+  text += ",\"verstappen\":";
+  text += flag(config.extra_speed);
+  text += ",\"funMode\":";
+  text += flag(config.fun_mode);
+  text += ",\"slipstream\":\"";
+  text += SlipstreamName(config.slipstream);
+  text += "\",\"aggression\":" + TwoDecimals(config.aggression);
+  text += ",\"nativeCatchUpDisabled\":";
+  text += flag(config.native_catchup_disabled);
+  text += "}}\n";
   return text;
 }
 

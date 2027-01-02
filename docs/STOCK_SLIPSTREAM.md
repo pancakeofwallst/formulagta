@@ -1,15 +1,14 @@
 # Stock slipstream investigation
 
-This branch enables a slipstream mechanism already present in GTA VI, rather than
-reimplementing one. This file records where the mechanism was found in game build 1.0.2.1,
-what its code appears to do, what was observed in two CNF races, and what remains unknown.
+Where the slipstream built into GTA VI was found in game build 1.0.2.1, what its code appears
+to do, and what was observed in three races with it switched on. The verdict, the menu's switch,
+the on/off test and the design for more realism are in [SLIPSTREAM.md](SLIPSTREAM.md).
 
 The reverse engineering was done against the local `game_scarlett_master.exe` with image
 base `0x140000000`. RVAs below are offsets in that build, not symbols published by
-Rockstar. The raw captures are kept outside Git because they total about 330 MB; their
-locations are listed under [Raw evidence](#raw-evidence).
+Rockstar. The raw captures are kept outside Git because they total about 330 MB.
 
-## What the branch changes
+## The switch in the game
 
 The script native `SET_ENABLE_VEHICLE_SLIPSTREAMING` (`0x20D901CF8C0E1B09`) has a stub at
 RVA `0x04A8F420`. It calls the handler at `0x04AA2630`, which does only this:
@@ -19,24 +18,10 @@ mov byte ptr [rip + ...], cl
 ret
 ```
 
-The destination is image RVA `0x0A4B9C38`. The supported-build check and normal hook
-installation used by the mod still gate access to it. While the plugin runs it records the
-original byte, sets it to `1`, checks it with a read, and sets it again if the game clears
-it. A normal plugin shutdown restores the captured byte. There is no menu switch yet.
-
-The probe records the change once:
-
-```text
-stock_slipstream enabled=true rva=0xA4B9C38 original=0
-```
-
-In the tested build the original value was `0`. It can be set to `1` at any point while
-the game is running; it is not necessary to set it from a script call site. A forced
-process termination does not run the clean-shutdown restoration, but the modified value
-belongs to that process and disappears when it ends.
-
-The branch adds no replacement wake model and does not change engine power, the authored
-drag coefficients, tyres or downforce. It does not explicitly add dirty air.
+The destination is image RVA `0x0A4B9C38`. In the races measured here it held `0`, and a test
+version of the mod kept it at `1` throughout. It can be changed at any point while the game runs.
+[rage.tools](https://rage.tools/#/gta6/natives) lists the same native at the same address and counts
+12 calls in four of the game's script files, so some scripts do set it.
 
 ## What the recovered game code does
 
@@ -55,8 +40,9 @@ following conditions hold, it:
 
 - adds elapsed time to `C01 + 0x480`, with a ceiling of `0.2`;
 - sets state bits in `C01 + 0x220`, including `0x00200000` (bit 21);
-- adds elapsed time to `C01 + 0x488`, with a ceiling of ten seconds, and sets bit 27
-  (`0x02000000`) when that timer reaches the ceiling;
+- adds elapsed time to `C01 + 0x488`, with a ceiling of ten seconds, and sets a flag when that
+  timer reaches the ceiling. It was noted as "bit 27 (`0x02000000`)", which cannot be: that mask is
+  bit 25, and bit 27 is `0x08000000`. Which of the two was meant is not known;
 - subtracts elapsed time from `+0x480` when the following condition is lost;
 - also keeps a value at `+0x484`, updated by the short path at `0x03D53E70`.
 
@@ -68,7 +54,7 @@ downstream consumer turns it into vehicle force.
 
 An early reading of the `1.5` constant at RVA `0x06159CC0` was misleading. The state fed
 to helper `0x05CA140` is bounded by the producer at `0.2`, so the helper's output is at
-most `0.3`. The clearest consumer, around `0x03D05810`, then computes:
+most `0.3`. (The ceiling of `0.2` itself is in doubt, see [SLIPSTREAM.md](SLIPSTREAM.md).) The clearest consumer, around `0x03D05810`, then computes:
 
 ```text
 factor = 1 + min(0.3, 0.1 * helper_output)
@@ -105,9 +91,7 @@ interpreting the Emerus measurements.
 
 ## Measurement setup
 
-The branch DLL was installed in CNF 2.0 with cnf-loader as part of the complete FGTA
-package. The Release DLL had SHA-256
-`A8370489EAE89A92B46C7B6738316D27662DE4B4A8F80C715E62621438C6E6B0`.
+The test DLL was installed in CNF 2.0 with cnf-loader as part of the complete FGTA package.
 CNF resolved the game as build 1.0.2.1; all 21 hooks matched; `crash.log` stayed empty.
 
 The installed `race_ai/track_guide.json` enabled `keepLogs` and `recordWheelData` for
@@ -272,18 +256,17 @@ The six high-speed samples were:
 | 61.53 | 18.05 | 1.54 | 1.94 | +0.76 |
 | 62.75 | 13.69 | 2.31 | 1.36 | +0.25 |
 
-The average local excess was about `+0.55 m/s2`. At those speeds the Emerus authored
-coefficient times speed squared is about `1.77-2.35 m/s2`; the observed excess is about
-23-31 percent of that drag scale. This is a striking match to a strong real tow and to
-the stock path's `0.30` ceiling. It is a clue, not proof of the force equation: there
-are only six samples in three short bursts, throttle is not logged, and the direct stock
+The average local excess was `+0.53 m/s2`. At those speeds the Emerus authored coefficient
+times speed squared is about `1.77-2.34 m/s2`. Sample by sample the excess is 11 to 49 percent of
+that, 27 percent on average, and it does not grow with speed. It is a clue, not proof of the force
+equation: there are only six samples in three short bursts, throttle is not logged, and the direct stock
 state logger described below was invalid.
 
 ## Interpretation
 
 The clear measured effect is a positive acceleration gain while a car follows another
 inside a short, fairly centered wake. On opponents it averages about `0.09-0.13 m/s2`
-across the useful corridor. The strongest player samples average about `0.55 m/s2` at
+across the useful corridor. The strongest player samples average about `0.53 m/s2` at
 high speed. The high-speed size is physically plausible for a strong supercar tow; the
 low-speed player samples do not show a noticeable gain, as expected because drag force is
 much smaller there.
@@ -306,53 +289,11 @@ boost, and also the result most in need of a repeat with state and pedal logging
 
 ## Telemetry defects and lessons
 
-The branch currently includes an experimental `stock_slipstream.log` writer. Its fields
-were not valid in the second capture and must not be used:
-
-- every `wake480`, `aux484` and `timer488` value was zero;
-- some `flags220` values were unrelated memory such as `0xC5D1E7CA`;
-- it produced rows for only four models and two wrong player rows;
-- the cause is that `FindCarPart(kPhysicsPart)`, used for the mod's existing physics
-  record, is not the `CVehicleECS_C01` base returned by getter `0x04DB7A10`.
-
-The logging was read-only and did not change the race, but it cannot be used to identify
-stock wake activation. Before another tuning capture, resolve the actual C01 component
-through the getter/table and validate that zero-strength rows occur outside wakes while
-`+0x480` rises to `0.2` inside them. Remove or correct the experimental stream before a
-release.
-
-The player-car nearest-vehicle match also produced transient false wheel tags on four
-opponents. The persistent Emerus stream was unambiguous. A production-quality player
-logger should use a stable canonical vehicle identity, not only a nearest-position match
-at each cycle.
-
-## Next measurement
-
-1. Log the actual `CVehicleECS_C01` pointer and the `+0x480`, `+0x484`, `+0x488` and
-   `+0x220` values for every racer, including the manual player.
-2. Record player throttle, brake and steering so positive acceleration can be separated
-   from full throttle and coasting without a proxy.
-3. Repeat sustained high-speed straight running behind an opponent at controlled gaps
-   and lateral offsets. Compare measured acceleration with the C01 strength on every
-   frame.
-4. In a high-speed corner, compare the follower's lateral acceleration and yaw response
-   with equal steering and throttle out of the wake. This is the direct dirty-air test.
-5. Only then choose whether to tune the stock strength or replace its force application.
-   The current evidence suggests retaining the stock wake detector is worthwhile: it is
-   bounded, ramps and fades, and produced a plausible-size tow.
-
-## Raw evidence
-
-Raw captures are outside the branch checkout because of their size:
-
-- `work/cnf-stock-slipstream-20270101`: Fun mode on, plus `ANALYSIS.md`, the two logs and
-  the analysis pickles.
-- `work/cnf-stock-slipstream-funoff-20270101`: Fun mode off, including player velocity
-  and the known-invalid experimental state log.
-- `work/cnf-aero-results` and `work/stock-slipstream-cnf-result`: earlier smoke-test
-  evidence for enabling and restoring the stock byte.
-
-The asset facts came from `vehicles/game_catalog/vehicle_catalog.json` and
-`vehicles/game_catalog/handling_numeric.json`. The binary RVAs came from the local game
-executable and the analysis scripts under `tools`; no game executable is included in this
-branch.
+- The test version's `stock_slipstream.log` read the wrong part of the car. Its numbers mean
+  nothing, and the log is gone. The on/off test records the same four values from the right part.
+- It took the vehicle nearest the player, within 5 m and from a list up to a twentieth of a second
+  old, for the player's car. That put the player into `wheel_data.bin` for the first time outside
+  rolling starts, but also tagged four opponents, and it no longer checked that a remembered car was still
+  the same one. The wheel recording is back to what it was. The on/off test uses the vehicle that is
+  where the player is and that no racer has.
+- The pedals of the player were not recorded. The on/off test takes the throttle his gearbox notes.

@@ -126,10 +126,10 @@ inline constexpr std::uint64_t kPartColumnsRva = 0x0ABBDFE4u;
 inline constexpr std::uint64_t kPartTableRva = 0x0ABBDFF0u;
 inline constexpr std::uint64_t kPartStoresRva = 0x0ABBE000u;
 inline constexpr std::uint64_t kGameTimeMsRva = 0x0ABBEF40u;
-// VEHICLE::SET_ENABLE_VEHICLE_SLIPSTREAMING (0x20D901CF8C0E1B09), whose native
-// stub sits at RVA 0x04A8F420, copies its boolean here. The stock slipstream
-// code reads it; it is a switch, not a drag coefficient.
-// Enabled by the mod while it runs and restored when the plugin shuts down.
+// VEHICLE::SET_ENABLE_VEHICLE_SLIPSTREAMING (0x20D901CF8C0E1B09), which the game's
+// scripts call at the first place, copies its boolean to the second. The game's
+// slipstream code looks there: a switch for every vehicle, not a strength.
+inline constexpr std::uint64_t kSlipstreamNativeRva = 0x04A8F420u;
 inline constexpr std::uint64_t kStockSlipstreamEnabledRva = 0x0A4B9C38u;
 // Points at the game's list of all its vehicles, driven or not (VehicleListHead).
 inline constexpr std::uint64_t kVehicleListRva = 0x0ABBE8C8u;
