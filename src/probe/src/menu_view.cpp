@@ -41,7 +41,7 @@ constexpr float kLevelsLeft =
     kRight - core::kDifficultyLevelCount * kLevelW -
     (core::kDifficultyLevelCount - 1) * kLevelGap;
 
-enum class Kind { kSwitch, kLevels, kFold, kSlider, kAction, kReport };
+enum class Kind { kSwitch, kLevels, kFold, kSlider, kCamera, kAction, kReport };
 struct RowInfo {
   const char* label;
   Kind kind;
@@ -56,6 +56,7 @@ constexpr RowInfo kRows[kRowCount] = {
     {"Fine-tune", Kind::kFold, 50.0f},
     {"Pace", Kind::kSlider, 72.0f},
     {"Aggression", Kind::kSlider, 72.0f},
+    {"Race camera", Kind::kCamera, 50.0f},
     {"Reset to defaults", Kind::kAction, 52.0f},
     {"Record for a problem report", Kind::kReport, 46.0f},
 };
@@ -141,6 +142,15 @@ RowText DescribeRow(int row, const core::LiveMenuConfig& state, bool recording) 
                   ? "They race close and pass where there is room."
                   : "They follow closely and go for small gaps.",
               "This does not change how fast they are."};
+    case kRowCamera:
+      if (state.race_camera == core::RaceCamera::kCockpit) {
+        return {"Cockpit: you see the race through your driver's eyes.",
+                "It is the game's own first-person view. It comes on when you race. Your usual",
+                "camera is back after the race, when you get out, or when you switch this off.",
+                "Where the game holds the camera itself, the game comes first."};
+      }
+      return {"The game's own cameras, as without the mod.",
+              "Cockpit shows your races through your driver's eyes."};
     case kRowReport:
       if (recording) {
         return {"Recording. Race until you have seen the problem, then switch this off.",
@@ -223,7 +233,8 @@ bool RowWorks(const core::LiveMenuConfig& state, int row) {
 
 float RowHeight(const Screen& screen, int row) {
   const bool hidden =
-      !screen.tweaks_open && (row == kRowPace || row == kRowAggression);
+      (!screen.tweaks_open && (row == kRowPace || row == kRowAggression)) ||
+      (!screen.camera_works && row == kRowCamera);
   return hidden ? 0.0f : kRows[row].height;
 }
 
@@ -235,6 +246,11 @@ float RowTop(const Screen& screen, int row) {
 
 float PanelHeight(const Screen& screen) {
   return RowTop(screen, kRowCount) + kAboutH + kFootH;
+}
+
+void SetCameraWorks(Screen* screen, bool works) {
+  screen->camera_works = works;
+  if (!works && screen->selected == kRowCamera) screen->selected = kRowReset;
 }
 
 int RowAt(const Screen& screen, float x, float y) {
@@ -281,6 +297,11 @@ core::LiveMenuConfig Apply(Screen* screen, Action action,
       if (!enter) {
         SetSlider(row, SliderValue(row, next) + 0.05 * direction, &next);
       }
+      break;
+    case Kind::kCamera:  // Two views, so every way leads to the other one.
+      next.race_camera = next.race_camera == core::RaceCamera::kGame
+                             ? core::RaceCamera::kCockpit
+                             : core::RaceCamera::kGame;
       break;
     case Kind::kAction:
       if (enter) next = defaults;
@@ -338,7 +359,7 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
     // Ties the sliders to the row they belong to.
     const float top = RowTop(screen, kRowPace);
     canvas->Rect(kLeft + 6.0f, top, 2.0f,
-                 RowTop(screen, kRowReset) - top - 14.0f, kTrack);
+                 RowTop(screen, kRowCamera) - top - 14.0f, kTrack);
   }
   for (int row = 0; row < kRowCount; ++row) {
     const float tall = RowHeight(screen, row);
@@ -359,6 +380,7 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
                                                 : kLeft;
     canvas->Text(kRows[row].label, label_x, label_y,
                  kind == Kind::kFold || kind == Kind::kSlider ||
+                         kind == Kind::kCamera ||
                          kind == Kind::kReport
                      ? 21.0f
                      : 24.0f,
@@ -427,6 +449,12 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
         }
         canvas->Rect(kNested + std::clamp(fill - 5.0f, 0.0f, width - 10.0f),
                      bar_y - 6.0f, 10.0f, 20.0f, ink);
+        break;
+      }
+      case Kind::kCamera: {
+        const bool cockpit = state.race_camera == core::RaceCamera::kCockpit;
+        canvas->Text(cockpit ? "Cockpit" : "Game's own", kRight, label_y, 21.0f,
+                     cockpit ? kGood : kOff, 2, true);
         break;
       }
       case Kind::kAction:

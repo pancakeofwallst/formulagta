@@ -240,6 +240,8 @@ class NativeTrace {
   [[nodiscard]] std::uint64_t storage_bytes() const noexcept;
   void SetCurrentScript(std::uint32_t source_script,
                         std::uint32_t source_thread) noexcept;
+  // The script this thread is running.
+  [[nodiscard]] static std::uint32_t CurrentScript() noexcept;
   void Observe(void* call_context, void* handler) noexcept;
   void ObserveDriveCommand(void* target, const void* command) noexcept;
   void ObserveScalarSetter(std::uint32_t handler_rva, void* target,

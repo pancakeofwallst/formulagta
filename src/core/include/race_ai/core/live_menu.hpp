@@ -1,6 +1,7 @@
 #pragma once
 
 #include "race_ai/core/driver_policy.hpp"
+#include "race_ai/core/race_camera.hpp"
 
 #include <string>
 #include <string_view>
@@ -9,7 +10,7 @@ namespace race_ai::core {
 
 // The in-game Luau panel writes one atomic object through vise.storage. Keep
 // this small contract separate from the full configuration schema: the full
-// file supplies calibration values, while the live panel only owns these six
+// file supplies calibration values, while the live panel only owns these
 // user-facing controls.
 struct LiveMenuConfig {
   bool enabled = true;
@@ -24,6 +25,8 @@ struct LiveMenuConfig {
   bool fun_mode = false;
   double aggression = 0.5;
   bool native_catchup_disabled = true;
+  // The view while racing ("raceCamera"). Missing means the game's own.
+  RaceCamera race_camera = RaceCamera::kGame;
 };
 
 // Whether fun mode does anything with these settings. While it does, the plugin

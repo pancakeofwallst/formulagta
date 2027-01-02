@@ -12,6 +12,7 @@ set(race_ai_core_sources
   core/src/live_menu.cpp
   core/src/path.cpp
   core/src/project.cpp
+  core/src/race_camera.cpp
   core/src/race_director.cpp
   core/src/race_feed.cpp
   core/src/race_session.cpp
@@ -45,5 +46,6 @@ set(race_ai_probe_sources
   probe/src/menu_view.cpp
   probe/src/plugin.cpp
   probe/src/problem_report.cpp
+  probe/src/race_camera.cpp
   probe/src/report_zip.cpp
 )

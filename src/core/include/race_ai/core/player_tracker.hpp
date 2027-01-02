@@ -80,6 +80,12 @@ class PlayerVehicleTracker {
     return named_ && entity != 0 && (entity == player_ || entity == vehicle_);
   }
 
+  // By the last answer, however old: in a pause nobody asks.
+  [[nodiscard]] bool InVehicle() const noexcept {
+    Lock lock(flag_);
+    return vehicle_ != 0;
+  }
+
   // `vehicle` is zero when the player is not in one.
   void OnVehicleInUse(std::uint64_t player, std::uint64_t vehicle) noexcept {
     if (player == 0) return;

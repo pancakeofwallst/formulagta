@@ -431,6 +431,7 @@ struct IngameMenuRuntime::Window {
     screen.tweaks_open = tweaks_open;
     screen.state = owner->Snapshot();
     screen.course = owner->CourseStatus();
+    screen.camera_works = owner->camera_works_.load(std::memory_order_acquire);
     TellOff();
     if (!screen.off) screen.status = kReadyText;
     screen.recording = owner->report_wanted();
@@ -572,6 +573,13 @@ struct IngameMenuRuntime::Window {
     dirty = true;
   }
 
+  void TellCamera() {
+    const bool works = owner->camera_works_.load(std::memory_order_acquire);
+    if (works == screen.camera_works) return;
+    race_ai::menu::SetCameraWorks(&screen, works);
+    dirty = true;
+  }
+
   // Says how it stands with the recording for a report.
   void TellReport() {
     report_seen = owner->report_news_.load(std::memory_order_acquire);
@@ -596,7 +604,8 @@ struct IngameMenuRuntime::Window {
         next.extra_speed == now.extra_speed &&
         next.fun_mode == now.fun_mode &&
         next.aggression == now.aggression &&
-        next.native_catchup_disabled == now.native_catchup_disabled) {
+        next.native_catchup_disabled == now.native_catchup_disabled &&
+        next.race_camera == now.race_camera) {
       return;
     }
     screen.status_is_error = !owner->SaveState(next);
@@ -905,6 +914,7 @@ void IngameMenuRuntime::ThreadMain() {
         }
         window.TellOpened();
         window.TellOff();
+        window.TellCamera();
         if (!window.asking && report_news_.load(std::memory_order_acquire) !=
             window.report_seen) {
           window.TellReport();
