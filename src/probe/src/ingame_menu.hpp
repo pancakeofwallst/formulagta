@@ -56,10 +56,14 @@ class IngameMenuRuntime final {
   [[nodiscard]] bool ready() const noexcept {
     return ready_.load(std::memory_order_acquire);
   }
-  // The keyboard hook is installed; without it the window-message fallback
-  // still works while the overlay owns the foreground.
+  // The keyboard hook is installed; without it the keys still work, but the
+  // game hears them too.
   [[nodiscard]] bool hook_installed() const noexcept {
     return hook_installed_.load(std::memory_order_acquire);
+  }
+  // How often a key went past the hook, so that it was put in again.
+  [[nodiscard]] std::uint32_t hook_lost() const noexcept {
+    return hook_lost_.load(std::memory_order_acquire);
   }
   // It ended because something went wrong. There is no screen until a restart.
   [[nodiscard]] bool failed() const noexcept {
@@ -98,6 +102,7 @@ class IngameMenuRuntime final {
   HANDLE stop_event_ = nullptr;
   std::atomic<bool> ready_{false};
   std::atomic<bool> hook_installed_{false};
+  std::atomic<std::uint32_t> hook_lost_{0};
   std::atomic<bool> failed_{false};
   std::atomic<bool> open_{false};
   std::atomic<std::uint64_t> saves_{0};
