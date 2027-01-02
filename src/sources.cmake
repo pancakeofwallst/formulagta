@@ -1,5 +1,6 @@
 # Written by the export from the development project.
 set(race_ai_core_sources
+  core/src/aerodynamics.cpp
   core/src/bike_ride.cpp
   core/src/car_grip.cpp
   core/src/config.cpp
@@ -23,6 +24,7 @@ set(race_ai_core_sources
   core/src/road_manners.cpp
   core/src/road_objects.cpp
   core/src/rng.cpp
+  core/src/slipstream.cpp
   core/src/speed_profile.cpp
   core/src/stability_governor.cpp
   core/src/track.cpp
@@ -47,4 +49,5 @@ set(race_ai_probe_sources
   probe/src/plugin.cpp
   probe/src/problem_report.cpp
   probe/src/report_zip.cpp
+  probe/src/slipstream_switch.cpp
 )

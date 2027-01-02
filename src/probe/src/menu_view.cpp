@@ -41,7 +41,7 @@ constexpr float kLevelsLeft =
     kRight - core::kDifficultyLevelCount * kLevelW -
     (core::kDifficultyLevelCount - 1) * kLevelGap;
 
-enum class Kind { kSwitch, kLevels, kFold, kSlider, kAction, kReport };
+enum class Kind { kSwitch, kChoice, kLevels, kFold, kSlider, kAction, kReport };
 struct RowInfo {
   const char* label;
   Kind kind;
@@ -52,6 +52,7 @@ constexpr RowInfo kRows[kRowCount] = {
     {"Better Drivers", Kind::kSwitch, 60.0f},
     {"Verstappen mode", Kind::kSwitch, 60.0f},
     {"Fun mode", Kind::kSwitch, 60.0f},
+    {"Slipstream", Kind::kChoice, 60.0f},
     {"Difficulty", Kind::kLevels, 60.0f},
     {"Fine-tune", Kind::kFold, 50.0f},
     {"Pace", Kind::kSlider, 72.0f},
@@ -63,6 +64,15 @@ constexpr RowInfo kRows[kRowCount] = {
 // For %g, which then leaves out a decimal that is zero. A step of the slider is
 // seldom a whole percent of a lap.
 double OneDecimal(double value) { return std::round(value * 10.0) / 10.0; }
+
+// The menu is sized for its tallest. A row more needs a larger kPanelMaxH, and
+// above 1036 everything on a 1080-line screen gets smaller.
+constexpr float TallestPanel() {
+  float height = kFirstRow + kAboutH + kFootH;
+  for (const RowInfo& row : kRows) height += row.height;
+  return height;
+}
+static_assert(TallestPanel() <= kPanelMaxH);
 
 double Round2(double value) { return std::round(value * 100.0) / 100.0; }
 
@@ -124,6 +134,14 @@ RowText DescribeRow(int row, const core::LiveMenuConfig& state, bool recording) 
               "until you catch them. Those behind race as the difficulty says, and nobody gets",
               "extra speed or grip. Drivers you pass get back up to speed bit by bit.",
               "It works best with opponents about as fast as you."};
+    case kRowSlipstream:
+      if (state.slipstream == core::Slipstream::kOff) {
+        return {"Off: the mod leaves the slipstream to the game, which normally has it off.",
+                "Switch this on to be pulled along behind another car on the straights."};
+      }
+      return {"The game's own slipstream, which is normally off. It counts for you, your",
+              "opponents and traffic alike, and only during a race. This is a try-out: how",
+              "much it pulls is still being measured. Corners should feel the same as before."};
     case kRowDifficulty:
     case kRowPace:
       if (loss < 0.005) {
@@ -273,6 +291,12 @@ core::LiveMenuConfig Apply(Screen* screen, Action action,
       *on = !*on;
       break;
     }
+    case Kind::kChoice: {
+      const int step = enter || direction > 0 ? 1 : core::kSlipstreamChoices - 1;
+      next.slipstream = static_cast<core::Slipstream>(
+          (static_cast<int>(next.slipstream) + step) % core::kSlipstreamChoices);
+      break;
+    }
     case Kind::kLevels:
       if (!enter) {
         const int level = core::NextDifficulty(next.skill, direction);
@@ -381,6 +405,12 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
         canvas->Text(on ? "ON" : "OFF", kRight, label_y, 24.0f, colour, 2, true);
         break;
       }
+      case Kind::kChoice: {
+        const bool on = state.slipstream != core::Slipstream::kOff;
+        canvas->Text(on ? "GAME'S OWN" : "OFF", kRight, label_y, 24.0f,
+                     on ? kGood : kOff, 2, true);
+        break;
+      }
       case Kind::kLevels: {
         const int chosen = core::DifficultyLevelFor(state.skill);
         for (int level = 0; level < core::kDifficultyLevelCount; ++level) {
@@ -454,7 +484,8 @@ void Draw(const Screen& screen, const char* version, Canvas* canvas) {
     canvas->Text(about[at].c_str(), kLeft,
                  bottom + 25.0f * static_cast<float>(line), 18.0f,
                  line == 0 || screen.selected == kRowVerstappen ||
-                         screen.selected == kRowFun
+                         screen.selected == kRowFun ||
+                         screen.selected == kRowSlipstream
                      ? kText
                      : kMuted,
                  0, false);

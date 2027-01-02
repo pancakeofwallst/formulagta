@@ -11,13 +11,14 @@ namespace race_ai::menu {
 
 inline constexpr float kPanelW = 760.0f;
 // With the sliders folded out, the tallest it gets.
-inline constexpr float kPanelMaxH = 926.0f;
+inline constexpr float kPanelMaxH = 986.0f;
 
 enum Row : int {
   kRowCatchup = 0,
   kRowPolicy,
   kRowVerstappen,
   kRowFun,
+  kRowSlipstream,
   kRowDifficulty,
   kRowTweaks,
   kRowPace,

@@ -595,6 +595,7 @@ struct IngameMenuRuntime::Window {
     if (next.enabled == now.enabled && next.skill == now.skill &&
         next.extra_speed == now.extra_speed &&
         next.fun_mode == now.fun_mode &&
+        next.slipstream == now.slipstream &&
         next.aggression == now.aggression &&
         next.native_catchup_disabled == now.native_catchup_disabled) {
       return;

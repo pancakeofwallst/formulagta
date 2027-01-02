@@ -4,6 +4,7 @@
 #include "hook_sites.hpp"
 #include "crash_log.hpp"
 #include "problem_report.hpp"
+#include "slipstream_switch.hpp"
 
 #include "race_ai/probe/build_identity.hpp"
 #include "race_ai/probe/native_config_trace.hpp"
@@ -1293,6 +1294,13 @@ class TrackGuideRuntime final {
     const Sight sight = sight_;
     lock_.clear(std::memory_order_release);
     return sight;
+  }
+
+  // The vehicle that is where the player is and that no racer has, as last seen
+  // on the road, or zero. It may be gone.
+  std::uint64_t PlayersVehicleSeen() noexcept {
+    const SpinHold hold(lock_);
+    return players_seen_;
   }
 
   // The player's own car as last seen at a rolling start, or zero. It may be gone.
@@ -2985,9 +2993,31 @@ void ObserveRaceMarker(const void* call_context, const void* handler) noexcept {
   }
 }
 
+race_ai::probe::StockSlipstream g_stock_slipstream;
+
+// A script switches the game's slipstream: that is what the switch goes back to.
+void ObserveSlipstreamCall(const void* call_context,
+                           const void* handler) noexcept {
+  const std::uint64_t game_base = g_game_base.load(std::memory_order_acquire);
+  if (game_base == 0 || call_context == nullptr ||
+      reinterpret_cast<std::uint64_t>(handler) !=
+          game_base + hook_sites::kSlipstreamNativeRva) {
+    return;
+  }
+  __try {
+    const auto* frame = static_cast<const std::uint8_t*>(call_context);
+    const auto* arguments =
+        reinterpret_cast<const std::uint8_t*>(ReadU64(frame));
+    if (arguments == nullptr || ReadU32(frame + 0x10) < 1u) return;
+    g_stock_slipstream.ScriptAsked(arguments[0] != 0);
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+  }
+}
+
 void __cdecl ObserveNativeCall(void* call_context, void* handler) noexcept {
   g_native_trace.Observe(call_context, handler);
   ObserveRaceMarker(call_context, handler);
+  ObserveSlipstreamCall(call_context, handler);
 }
 
 // Racers are the cars the game's race update sets a speed for. Everyone else on
@@ -3050,7 +3080,8 @@ constexpr std::uint64_t kScriptSpeedPercent = 0x460;
 constexpr std::uint64_t kCatchUpSpeedPercent = 0x464;
 
 // Where the game keeps that part of this car, or zero.
-std::uint64_t FindCarPart(std::uint64_t vehicle, const CarPart& part) noexcept {
+std::uint64_t FindCarPart(std::uint64_t vehicle, const CarPart& part,
+                          std::uint64_t* part_bytes = nullptr) noexcept {
   const std::uint64_t base = g_game_base.load(std::memory_order_acquire);
   if (base == 0 || !g_physics_records.load(std::memory_order_relaxed)) return 0;
   std::uint32_t entity = 0;
@@ -3075,6 +3106,7 @@ std::uint64_t FindCarPart(std::uint64_t vehicle, const CarPart& part) noexcept {
       store[1] == 0 || store[1] > 0x100000u) {
     return 0;
   }
+  if (part_bytes != nullptr) *part_bytes = store[1];
   return store[0] + number * store[1];
 }
 
@@ -3110,6 +3142,25 @@ CarPhysics ReadCarPhysics(std::uint64_t vehicle) noexcept {
   physics.idle_ms = static_cast<std::int32_t>(now_ms - active_ms);
   physics.reading.known = true;
   return physics;
+}
+
+// What the game keeps about this car's slipstream, for the on/off test. Its code at
+// 0x03D53F00 updates it in the part its function at 0x04DB7A10 finds, which is the
+// car's own part 1 (docs/SLIPSTREAM.md). Only ever read.
+void ReadSlipstreamState(std::uint64_t vehicle,
+                         race_ai::probe::SlipstreamSample* sample) noexcept {
+  std::uint64_t part_bytes = 0;
+  const std::uint64_t part = FindCarPart(vehicle, kVehiclePart, &part_bytes);
+  float state[3] = {};
+  if (part == 0 || part_bytes < 0x480u + sizeof(state) ||
+      !CopyLive(part + 0x480, state, sizeof(state)) ||
+      !CopyLive(part + 0x220, &sample->flags, sizeof(sample->flags))) {
+    return;
+  }
+  sample->wake = state[0];
+  sample->other = state[1];
+  sample->timer = state[2];
+  sample->wake_known = true;
 }
 
 // Asks the game to keep simulating this car fully, as its race script does, or
@@ -5959,6 +6010,70 @@ std::uint64_t Fnv1a64(std::string_view text) {
   return hash;
 }
 
+// Everybody in the race at this moment, for the slipstream's on/off test.
+void WriteSlipstreamSamples(const race_ai::core::SlipstreamBlocks::Block& block,
+                            std::uint64_t now, std::uint64_t tsc_hz,
+                            race_ai::probe::SlipstreamTestFile* file) {
+  const double hz = static_cast<double>(tsc_hz);
+  const auto place = [&](std::uint64_t vehicle,
+                         race_ai::probe::SlipstreamSample* car) {
+    std::uint8_t bytes[race_ai::core::kVehicleBytes];
+    race_ai::core::VehicleReading reading;
+    if (!CopyLive(vehicle, bytes, sizeof(bytes)) ||
+        !race_ai::core::ReadVehicle(bytes, &reading)) {
+      return false;
+    }
+    car->at_sec = static_cast<double>(__rdtsc()) / hz;
+    car->vehicle = vehicle;
+    car->model = ReadCarModel(vehicle);
+    car->x = reading.x;
+    car->y = reading.y;
+    car->heading_x = reading.heading_x;
+    car->heading_y = reading.heading_y;
+    car->physics_level =
+        static_cast<int>(ReadCarPhysics(vehicle).reading.level());
+    ReadSlipstreamState(vehicle, car);
+    return true;
+  };
+  std::array<ModeAControlSnapshot, 64> cars{};
+  const std::size_t count = g_mode_a_control.Snapshots(
+      cars.data(), cars.size(), now > tsc_hz / 4u ? now - tsc_hz / 4u : 0);
+  const std::uint64_t players = g_track_guide.PlayersVehicleSeen();
+  for (std::size_t index = 0; index < count; ++index) {
+    const ModeAControlSnapshot& own = cars[index];
+    race_ai::probe::SlipstreamSample car;
+    if (own.vehicle == 0 || own.vehicle == players || !place(own.vehicle, &car)) {
+      continue;
+    }
+    car.speed_at_sec = static_cast<double>(own.qpc) / hz;
+    car.speed_mps = own.speed_mps;
+    // The game drives some of them in a mixed grid.
+    car.throttle = own.game_driven ? own.native_throttle : own.throttle;
+    car.brake = own.game_driven ? own.native_brake : own.brake;
+    car.corner = own.in_corner;
+    file->Row(block, g_stock_slipstream.now(), car);
+  }
+  race_ai::core::PlayerVehicleState player;
+  race_ai::probe::SlipstreamSample car;
+  // Still the same car only while it is where the player is.
+  if (players == 0 || !g_native_trace.player().At(now, hz, &player) ||
+      !place(players, &car) ||
+      std::hypot(car.x - player.x, car.y - player.y) > 4.0) {
+    return;
+  }
+  car.player = true;
+  car.speed_at_sec = static_cast<double>(now) / hz;
+  car.speed_mps = std::hypot(player.velocity_x, player.velocity_y);
+  // His pedals are not read, but the gearbox takes note of the throttle.
+  const std::uint64_t part = FindCarPart(players, kEnginePart);
+  std::uint8_t bytes[race_ai::core::kGearboxBytes] = {};
+  if (part != 0 && CopyLive(part + 0x10, bytes, sizeof(bytes))) {
+    const race_ai::core::GearboxReading box = race_ai::core::ReadGearbox(bytes);
+    if (box.known && box.owner == players) car.throttle = box.pedal;
+  }
+  file->Row(block, g_stock_slipstream.now(), car);
+}
+
 // What the settings screen shows: its own choices, else what the files say.
 void SyncMenuSnapshot(const std::optional<LiveMenuConfig>& overlay,
                       const race_ai::core::DriverPolicyConfig& config,
@@ -6253,6 +6368,9 @@ DWORD RunWorker() {
   const std::wstring cap_path = data_directory + L"\\speed_demand_cap.txt";
   const std::wstring bias_path = data_directory + L"\\steer_bias.txt";
   const std::wstring mode_a_path = data_directory + L"\\mode_a_probe.flag";
+  // Development only: the slipstream's on/off test, whatever the menu says.
+  const std::wstring slipstream_test_path =
+      data_directory + L"\\slipstream_test.flag";
   log.Line("probe_start version=" RACE_AI_PROBE_VERSION
            " mode=mapping-bursts-command-scalar-trace-and-opt-in-control");
   char capacity_line[224];
@@ -6674,6 +6792,12 @@ DWORD RunWorker() {
   bool mode_a_attempted = false;
   bool mode_a_requested_last = false;
   std::size_t mode_a_hooks_ok = 0;
+  race_ai::core::SlipstreamBlocks slipstream_blocks(
+      static_cast<std::uint32_t>(__rdtsc() >> 8));
+  race_ai::probe::SlipstreamTestFile slipstream_test;
+  std::uint32_t slipstream_block = ~0u;
+  int slipstream_told = 0;
+  bool slipstream_said = false;
   float active_speed_cap = 0.0f;
   float active_steer_bias = 0.0f;
   ULONGLONG next_snapshot = GetTickCount64();
@@ -7671,6 +7795,79 @@ DWORD RunWorker() {
       director->Poll(static_cast<double>(poll_qpc) / hz);
       g_race_active.store(feed_reader.RacingWithin(poll_qpc, 5u),
                           std::memory_order_relaxed);
+      {
+        // Only while a race is on: the switch is for everything that drives.
+        using race_ai::core::SlipstreamWish;
+        const bool racing = g_race_active.load(std::memory_order_relaxed);
+        const bool testing = racing && FileExists(slipstream_test_path);
+        SlipstreamWish wish =
+            racing && menu_overlay &&
+                    menu_overlay->slipstream == race_ai::core::Slipstream::kGame
+                ? SlipstreamWish::kHoldOn
+                : SlipstreamWish::kLeaveAlone;
+        race_ai::core::SlipstreamBlocks::Block block;
+        if (testing) {
+          block = slipstream_blocks.At(static_cast<double>(poll_qpc) / hz);
+          wish = block.on ? SlipstreamWish::kHoldOn : SlipstreamWish::kHoldOff;
+        } else {
+          slipstream_blocks.NewRace();
+        }
+        const bool as_wished = g_stock_slipstream.Hold(
+            game_base == 0 ? 0
+                           : game_base + hook_sites::kStockSlipstreamEnabledRva,
+            wish);
+        const int told = testing ? 2
+                         : wish == SlipstreamWish::kHoldOn ? (as_wished ? 1 : 3)
+                                                           : 0;
+        // The short log of a player has room for the first time only.
+        const bool tell = told != slipstream_told &&
+                          (keep_logs || (told != 0 && !slipstream_said));
+        slipstream_told = told;
+        if (tell) {
+          slipstream_said = true;
+          char slipstream_line[160];
+          std::snprintf(slipstream_line, sizeof(slipstream_line),
+                        "slipstream mode=%s byte=%d held=%d overruled=%u "
+                        "script_calls=%u",
+                        told == 0   ? "untouched"
+                        : told == 1 ? "game"
+                        : told == 2 ? "test"
+                                    : "failed",
+                        g_stock_slipstream.now(),
+                        g_stock_slipstream.holding() ? 1 : 0,
+                        g_stock_slipstream.overruled(),
+                        g_stock_slipstream.script_calls());
+          log.Line(slipstream_line);
+        }
+        if (!testing) {
+          slipstream_test.Close();  // A file for every race.
+          slipstream_block = ~0u;
+        } else {
+          if (slipstream_block == ~0u) {
+            const std::filesystem::path path =
+                std::filesystem::path(data_directory) /
+                ("slipstream_test_" + ReportStamp() + ".csv");
+            log.Line(slipstream_test.Open(path.wstring(), RACE_AI_PROBE_VERSION)
+                         ? "slipstream_test_open=true"
+                         : "slipstream_test_open=false");
+          }
+          if (block.number != slipstream_block) {
+            slipstream_block = block.number;
+            char settings_text[200];
+            std::snprintf(
+                settings_text, sizeof(settings_text),
+                "drivers=%d skill=%.2f verstappen=%d fun=%d catchup_off=%d "
+                "overruled=%u script_calls=%u",
+                policy_config.enabled ? 1 : 0, policy_config.skill,
+                policy_config.extra_speed ? 1 : 0,
+                race_ai::core::FunModeCounts(policy_config) ? 1 : 0,
+                policy_catchup_disabled ? 1 : 0, g_stock_slipstream.overruled(),
+                g_stock_slipstream.script_calls());
+            slipstream_test.Block(block, settings_text);
+          }
+          WriteSlipstreamSamples(block, poll_qpc, tsc_hz, &slipstream_test);
+        }
+      }
       race_ai::core::PlayerVehicleState player;
       if (feed_reader.RacingWithin(poll_qpc, 1u) &&
           g_native_trace.player().At(poll_qpc, hz, &player)) {
@@ -8032,6 +8229,7 @@ DWORD RunWorker() {
 
   g_speed_help.on.store(false, std::memory_order_relaxed);
   g_speed_help.TidyUp(true);
+  g_stock_slipstream.GiveBack();
   bool restored = true;
   std::string restore_error;
   g_mode_a_capture.store(false, std::memory_order_release);
@@ -8417,6 +8615,7 @@ void GiveUp(const char* reason) noexcept {
   g_mode_a_control.SwitchOff();
   g_driver_skill.SwitchOff();
   g_speed_help.on.store(false, std::memory_order_relaxed);
+  g_stock_slipstream.GiveBack();
   g_config_catchup_disabled.store(false, std::memory_order_release);
   g_bypass_native_consumer.store(false, std::memory_order_release);
   g_consumer_detour.SetBypassOriginal(false);
