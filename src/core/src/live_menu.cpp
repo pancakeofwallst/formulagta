@@ -86,6 +86,11 @@ LiveMenuParseResult ParseLiveMenuStorage(std::string_view text,
     if (!wake->IsString()) return Invalid("slipstream must be a string");
     result.config.slipstream = SlipstreamFromName(wake->AsString());
   }
+  if (const JsonValue* nitrous = entry->Find("opponentNitrous");
+      nitrous != nullptr) {
+    if (!nitrous->IsString()) return Invalid("opponentNitrous must be a string");
+    result.config.opponent_nitrous = OpponentNitrousFromName(nitrous->AsString());
+  }
   if (const JsonValue* camera = entry->Find("raceCamera"); camera != nullptr) {
     if (!camera->IsString()) return Invalid("raceCamera must be a string");
     result.config.race_camera = RaceCameraFromKey(camera->AsString());
@@ -106,6 +111,9 @@ std::string SerializeLiveMenuStorage(const LiveMenuConfig& config) {
   text.append(",\"funMode\":").append(flag(config.fun_mode));
   text.append(",\"slipstream\":\"")
       .append(SlipstreamName(config.slipstream))
+      .append("\"");
+  text.append(",\"opponentNitrous\":\"")
+      .append(OpponentNitrousName(config.opponent_nitrous))
       .append("\"");
   text.append(",\"aggression\":").append(UnitText(config.aggression));
   text.append(",\"nativeCatchUpDisabled\":")

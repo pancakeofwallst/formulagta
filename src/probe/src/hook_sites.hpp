@@ -131,6 +131,9 @@ inline constexpr std::uint64_t kGameTimeMsRva = 0x0ABBEF40u;
 // slipstream code looks there: a switch for every vehicle, not a strength.
 inline constexpr std::uint64_t kSlipstreamNativeRva = 0x04A8F420u;
 inline constexpr std::uint64_t kStockSlipstreamEnabledRva = 0x0A4B9C38u;
+// The game's way to a car's part 0x12, with its nitrous (docs/NITROUS.md). VISE
+// (MIT) published the whole function instruction by instruction.
+inline constexpr std::uint64_t kNitrousPartLookupRva = 0x050572A0u;
 // Points at the game's list of all its vehicles, driven or not (VehicleListHead).
 inline constexpr std::uint64_t kVehicleListRva = 0x0ABBE8C8u;
 // The weather: how hard it rains, how wet the road is, its puddles, and the value

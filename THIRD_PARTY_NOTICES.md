@@ -23,3 +23,11 @@ was worked out and published by others. No code of theirs is used here.
 - First Person Camera by viper-mods: https://github.com/viper-mods/mod-first-person-camera (GPL-3.0-or-later)
 - VISE by letilav0: https://github.com/letilav0/VISE (MIT)
 - rage.tools: https://github.com/ragetools/rage.tools (MIT)
+
+Nitrous and KERS
+----------------
+The recording of nitrous reads places in the game that others found and published (docs/NITROUS.md). No code of theirs is
+used here.
+- VISE by letilav0: https://github.com/letilav0/VISE (MIT)
+- Kerosene by ACDevkit and the Kerosene contributors: https://github.com/ACDevkit/Kerosene (MIT)
+- vi-natives and vi-data by rage.tools: https://github.com/ragetools/vi-natives, https://github.com/ragetools/vi-data

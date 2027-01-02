@@ -11,12 +11,14 @@
 //   --table [skill...]  the tables, for the named levels or for these skills
 //   --dump-hard         everything Hard plans and asks for, to compare two builds
 // Build and run from the top of the repository:
-//   cd src && for f in car_grip corners curvature driver_policy fast_line \
-//     fun_mode gellhorn_track json live_menu path racing_line road_manners \
-//     road_objects rng speed_profile track track_guide track_learning; do \
+//   cd src && for f in car_grip corners course_table curvature driver_policy \
+//     fast_line fun_mode gellhorn_track json live_menu nitrous path race_camera \
+//     race_session race_setup racing_line road_manners road_objects rng \
+//     slipstream speed_profile track track_guide track_learning; do \
 //     set -- "$@" core/src/$f.cpp; done
 //   g++ -std=c++20 -O2 -pthread -Icore/include -Iprobe/src \
-//     tests/medium_pace_tests.cpp probe/src/menu_view.cpp "$@" -o /tmp/medium_pace
+//     tests/medium_pace_tests.cpp probe/src/menu_view.cpp \
+//     probe/src/race_setup_view.cpp "$@" -o /tmp/medium_pace
 //   /tmp/medium_pace ../package/race_ai
 // Needs the mod's folder (package/race_ai) as its first argument.
 #include "race_ai/core/car_grip.hpp"

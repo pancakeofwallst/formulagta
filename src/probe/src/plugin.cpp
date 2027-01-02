@@ -5,6 +5,7 @@
 #include "crash_log.hpp"
 #include "problem_report.hpp"
 #include "slipstream_switch.hpp"
+#include "nitrous_trace.hpp"
 #include "race_camera.hpp"
 
 #include "race_ai/probe/build_identity.hpp"
@@ -1670,6 +1671,7 @@ struct ModeAControlSnapshot {
   int plan = -1;
   double asked_mps = 0.0;
   std::uint64_t vehicle = 0;
+  bool holding_back = false;  // He waits for the player (fun mode).
 };
 
 // What one car's pedals were at one of the game's updates.
@@ -1994,6 +1996,19 @@ class ModeAControllerRuntime final {
     return applied;
   }
 
+  // The speeds the course's plan allows from here on, every `step_m`. Returns how
+  // many there are: none without a course.
+  std::size_t PlanAhead(double s, double step_m, double* mps,
+                        std::size_t capacity) noexcept {
+    while (lock_.test_and_set(std::memory_order_acquire)) _mm_pause();
+    const std::size_t count = path_ != nullptr ? capacity : 0;
+    for (std::size_t index = 0; index < count; ++index) {
+      mps[index] = path_->PaceVCapAt(s + step_m * static_cast<double>(index));
+    }
+    lock_.clear(std::memory_order_release);
+    return count;
+  }
+
   // The game hands its own driver a speed to reach, and that driver's lift and
   // brake reach the car even though its pedals are replaced: our cars lost 5 to
   // 7 m/s at full throttle whenever it asked for less than they were doing.
@@ -2104,6 +2119,7 @@ class ModeAControllerRuntime final {
       snapshot.plan = slot.decision.plan;
       snapshot.vehicle = slot.canonical;
       snapshot.asked_mps = slot.asked_mps;
+      snapshot.holding_back = slot.decision.fun_loss > 0.0;
     }
     lock_.clear(std::memory_order_release);
     return count;
@@ -2919,6 +2935,7 @@ InlineDetour g_detour;
 InterpreterTap g_native_tap;
 NativeTrace g_native_trace;
 race_ai::probe::RaceCameraRuntime g_race_camera;
+race_ai::probe::NitrousTrace g_nitrous_trace;
 ConfigTrace g_config_trace;
 InlineDetour g_writer_detour;
 InlineDetour g_consumer_detour;
@@ -3024,6 +3041,7 @@ void __cdecl ObserveNativeCall(void* call_context, void* handler) noexcept {
   g_native_trace.Observe(call_context, handler);
   ObserveRaceMarker(call_context, handler);
   ObserveSlipstreamCall(call_context, handler);
+  g_nitrous_trace.OnNative(call_context, handler, NativeTrace::CurrentScript());
   g_race_camera.OnNative(call_context, handler, NativeTrace::CurrentScript(),
                          g_native_trace.player());
 }
@@ -3131,6 +3149,12 @@ std::uint64_t FindCarPart(std::uint64_t vehicle, const CarPart& part,
   }
   if (part_bytes != nullptr) *part_bytes = store[1];
   return store[0] + number * store[1];
+}
+
+// The same for the nitrous recording, which looks at parts the mod does not use.
+std::uint64_t FindAnyCarPart(std::uint64_t vehicle, std::uint32_t part,
+                             std::uint64_t* part_bytes) noexcept {
+  return FindCarPart(vehicle, CarPart{part, part * 0x10u}, part_bytes);
 }
 
 struct CarPhysics {
@@ -4018,6 +4042,9 @@ void ObserveRaceFeed(void* target, const OriginalEntryState* state,
                  ? reinterpret_cast<std::uint64_t>(target)
                  : event.world;
   if (!g_race_feed.Due(event.id, qpc, period)) return;
+  if (event.kind == static_cast<std::uint32_t>(FeedKind::kRacer)) {
+    g_nitrous_trace.SeeRacer(state->rbx);
+  }
   __try {
     const auto* world = reinterpret_cast<const std::uint8_t*>(event.world);
     std::memcpy(&event.x, world + 0x1650, sizeof(float));
@@ -6114,6 +6141,102 @@ void WriteSlipstreamSamples(const race_ai::core::SlipstreamBlocks::Block& block,
   file->Row(block, g_stock_slipstream.now(), car);
 }
 
+// Everybody in the race at this moment, for the nitrous recording. Only reads.
+void WriteNitrousSamples(std::uint64_t now, std::uint64_t tsc_hz,
+                         race_ai::probe::NitrousShadow* shadow) {
+  const double hz = static_cast<double>(tsc_hz);
+  std::array<std::uint64_t, 64> racers{};
+  std::array<race_ai::probe::NitrousSample, 65> cars{};
+  std::array<race_ai::core::NitrousCar, 65> places{};
+  std::size_t count = 0;
+  const auto add = [&](std::uint64_t vehicle) {
+    std::uint8_t bytes[race_ai::core::kVehicleBytes];
+    race_ai::core::VehicleReading reading;
+    if (!CopyLive(vehicle, bytes, sizeof(bytes)) ||
+        !race_ai::core::ReadVehicle(bytes, &reading)) {
+      return false;
+    }
+    race_ai::probe::NitrousSample& car = cars[count];
+    car = race_ai::probe::NitrousSample{};
+    car.at_sec = static_cast<double>(__rdtsc()) / hz;
+    car.vehicle = vehicle;
+    car.model = ReadCarModel(vehicle);
+    car.x = reading.x;
+    car.y = reading.y;
+    car.heading_x = reading.heading_x;
+    car.heading_y = reading.heading_y;
+    // Nobody's own pedal is read, but the gearbox takes note of the throttle.
+    std::uint8_t engine[race_ai::core::kGearboxBytes] = {};
+    const std::uint64_t part = FindCarPart(vehicle, kEnginePart);
+    if (part != 0 && CopyLive(part + 0x10, engine, sizeof(engine))) {
+      const race_ai::core::GearboxReading box =
+          race_ai::core::ReadGearbox(engine);
+      if (box.known && box.owner == vehicle) car.throttle = box.pedal;
+    }
+    places[count++] = {reading.x, reading.y, reading.heading_x,
+                       reading.heading_y};
+    return true;
+  };
+  // The player's car first: he may also be on the list, from before the start.
+  race_ai::core::PlayerVehicleState player;
+  const std::uint64_t players = g_track_guide.PlayersVehicleSeen();
+  if (players != 0 && g_native_trace.player().At(now, hz, &player) &&
+      add(players)) {
+    if (std::hypot(cars[0].x - player.x, cars[0].y - player.y) > 4.0) {
+      count = 0;  // Another car by now.
+    } else {
+      cars[0].player = true;
+      cars[0].speed_at_sec = static_cast<double>(now) / hz;
+      cars[0].speed_mps = std::hypot(player.velocity_x, player.velocity_y);
+    }
+  }
+  const std::size_t seen = g_nitrous_trace.Racers(racers.data(), racers.size());
+  for (std::size_t index = 0; index < seen; ++index) {
+    if (racers[index] != players) add(racers[index]);
+  }
+  std::array<ModeAControlSnapshot, 64> driven{};
+  const std::size_t driven_count = g_mode_a_control.Snapshots(
+      driven.data(), driven.size(), now > tsc_hz / 4u ? now - tsc_hz / 4u : 0);
+  for (std::size_t index = 0; index < count; ++index) {
+    race_ai::probe::NitrousSample& car = cars[index];
+    for (std::size_t at = 0; at < driven_count && !car.player; ++at) {
+      const ModeAControlSnapshot& own = driven[at];
+      if (own.vehicle != car.vehicle) continue;
+      car.ours = !own.game_driven;
+      car.speed_at_sec = static_cast<double>(own.qpc) / hz;
+      car.speed_mps = own.speed_mps;
+      car.throttle = own.game_driven ? own.native_throttle : own.throttle;
+      car.brake = own.game_driven ? own.native_brake : own.brake;
+      if (!car.ours || own.two_wheels) break;
+      constexpr double kStepM = 10.0;
+      std::array<double, 80> plan{};
+      const std::size_t planned = g_mode_a_control.PlanAhead(
+          own.s, kStepM, plan.data(), plan.size());
+      race_ai::core::NitrousView view;
+      view.speed_mps = own.speed_mps;
+      view.throttle = own.throttle;
+      view.brake = own.brake;
+      view.corner = own.in_corner;
+      view.sideways = std::abs(own.yaw_rate_radps) * own.speed_mps /
+                      (9.0 * std::max(0.5, own.car_grip));
+      view.slide_rad = own.slide_rad;
+      view.wet_grip = own.wet_grip;
+      view.gap_ahead_m =
+          race_ai::core::GapAheadM(places.data(), count, index);
+      view.held_up = own.traffic_decel_mps2 > 0.0 || own.formation_active;
+      view.holding_back = own.holding_back;
+      view.recovering = own.recovery_active || own.mistake != 0;
+      view.room_sec = race_ai::core::NitrousRoomSec(
+          plan.data(), planned, kStepM, own.speed_mps,
+          1.0 + race_ai::core::NitrousRules{}.extra_mps2);
+      car.would = shadow->Would(car.vehicle, view, car.at_sec);
+      break;
+    }
+    g_nitrous_trace.Car(car);
+  }
+  g_nitrous_trace.Poll();
+}
+
 // What the settings screen shows: its own choices, else what the files say.
 void SyncMenuSnapshot(const std::optional<LiveMenuConfig>& overlay,
                       const race_ai::core::DriverPolicyConfig& config,
@@ -6411,6 +6534,9 @@ DWORD RunWorker() {
   // Development only: the slipstream's on/off test, whatever the menu says.
   const std::wstring slipstream_test_path =
       data_directory + L"\\slipstream_test.flag";
+  // Development only too, and not together with that test.
+  const std::wstring nitrous_trace_path =
+      data_directory + L"\\nitrous_trace.flag";
   const std::wstring camera_trace_path = data_directory + L"\\camera_trace.flag";
   std::unique_ptr<LogFile> camera_log;  // Only once that file is there.
   log.Line("probe_start version=" RACE_AI_PROBE_VERSION
@@ -6847,6 +6973,10 @@ DWORD RunWorker() {
   std::uint32_t slipstream_block = ~0u;
   int slipstream_told = 0;
   bool slipstream_said = false;
+  race_ai::probe::NitrousShadow nitrous_shadow;
+  std::string nitrous_settings;
+  bool nitrous_failed = false;
+  bool nitrous_excluded = false;
   float active_speed_cap = 0.0f;
   float active_steer_bias = 0.0f;
   ULONGLONG next_snapshot = GetTickCount64();
@@ -7110,6 +7240,9 @@ DWORD RunWorker() {
         log.Line(g_race_camera.Bind(game_base, &camera_error)
                      ? "race_camera_known=true"
                      : ("race_camera_known=false reason=" + camera_error).c_str());
+        log.Line(g_nitrous_trace.Bind(game_base, &FindAnyCarPart)
+                     ? "nitrous_part_known=true"
+                     : "nitrous_part_known=false");
         log.Line(physics_records ? "physics_records=true"
                                  : "physics_records=false");
         char line[192];
@@ -7852,7 +7985,15 @@ DWORD RunWorker() {
         // Only while a race is on: the switch is for everything that drives.
         using race_ai::core::SlipstreamWish;
         const bool racing = g_race_active.load(std::memory_order_relaxed);
-        const bool testing = racing && FileExists(slipstream_test_path);
+        const bool nitrous_trace = FileExists(nitrous_trace_path);
+        g_nitrous_trace.Watch(nitrous_trace);
+        const bool asked = racing && FileExists(slipstream_test_path);
+        const bool testing = race_ai::core::SlipstreamTestMayRun(
+            asked, nitrous_trace, false);
+        if (asked && !testing && !nitrous_excluded) {
+          nitrous_excluded = true;
+          log.Line("slipstream_test_open=false reason=nitrous_trace.flag");
+        }
         SlipstreamWish wish =
             racing && menu_overlay &&
                     menu_overlay->slipstream == race_ai::core::Slipstream::kGame
@@ -7919,6 +8060,37 @@ DWORD RunWorker() {
             slipstream_test.Block(block, settings_text);
           }
           WriteSlipstreamSamples(block, poll_qpc, tsc_hz, &slipstream_test);
+        }
+        if (!racing || !nitrous_trace) {
+          g_nitrous_trace.End();  // A file for every race.
+          nitrous_failed = false;
+        } else if (!g_nitrous_trace.recording() && !nitrous_failed) {
+          const std::filesystem::path path =
+              std::filesystem::path(data_directory) /
+              ("nitrous_trace_" + ReportStamp() + ".csv");
+          nitrous_failed = !g_nitrous_trace.Begin(
+              path.wstring(), RACE_AI_PROBE_VERSION, hz);
+          log.Line(nitrous_failed ? "nitrous_trace_open=false"
+                                  : "nitrous_trace_open=true");
+          nitrous_shadow.NewRace();
+          nitrous_settings.clear();
+        }
+        if (g_nitrous_trace.recording()) {
+          char settings_text[200];
+          std::snprintf(settings_text, sizeof(settings_text),
+                        "drivers=%d skill=%.2f verstappen=%d fun=%d "
+                        "catchup_off=%d slipstream=%d",
+                        policy_config.enabled ? 1 : 0, policy_config.skill,
+                        policy_config.extra_speed ? 1 : 0,
+                        race_ai::core::FunModeCounts(policy_config) ? 1 : 0,
+                        policy_catchup_disabled ? 1 : 0,
+                        g_stock_slipstream.now());
+          if (nitrous_settings != settings_text) {
+            nitrous_settings = settings_text;
+            g_nitrous_trace.Settings(static_cast<double>(poll_qpc) / hz,
+                                     settings_text);
+          }
+          WriteNitrousSamples(poll_qpc, tsc_hz, &nitrous_shadow);
         }
       }
       if (feed_reader.RacingWithin(poll_qpc, 1u)) g_race_camera.SeeRace();
@@ -8122,6 +8294,7 @@ DWORD RunWorker() {
       g_race_camera.Want(menu_overlay ? menu_overlay->race_camera
                                       : race_ai::core::RaceCamera::kGame);
       g_ingame_menu.SetCameraWorks(native_ok && g_race_camera.works());
+      g_ingame_menu.SetNitrousWorks(race_ai::probe::kNitrousTriggerKnown);
       const bool trace = FileExists(camera_trace_path);
       if (trace && camera_log == nullptr) {
         camera_log = std::make_unique<LogFile>();
@@ -8325,6 +8498,8 @@ DWORD RunWorker() {
   g_speed_help.on.store(false, std::memory_order_relaxed);
   g_speed_help.TidyUp(true);
   g_stock_slipstream.GiveBack();
+  g_nitrous_trace.Watch(false);
+  g_nitrous_trace.End();
   // Needs the hook behind the scripts' calls, so before that is taken out.
   g_race_camera.SwitchOff();
   if (!g_race_camera.WaitUntilBack(2500)) log.Line("race_camera_back=false");
@@ -8714,6 +8889,7 @@ void GiveUp(const char* reason) noexcept {
   g_mode_a_control.SwitchOff();
   g_driver_skill.SwitchOff();
   g_race_camera.SwitchOff();  // The hook stays, and gives the view back.
+  g_nitrous_trace.Watch(false);
   g_speed_help.on.store(false, std::memory_order_relaxed);
   g_stock_slipstream.GiveBack();
   g_config_catchup_disabled.store(false, std::memory_order_release);

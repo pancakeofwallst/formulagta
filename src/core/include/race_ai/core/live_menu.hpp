@@ -1,6 +1,7 @@
 #pragma once
 
 #include "race_ai/core/driver_policy.hpp"
+#include "race_ai/core/nitrous.hpp"
 #include "race_ai/core/slipstream.hpp"
 #include "race_ai/core/race_camera.hpp"
 
@@ -27,6 +28,8 @@ struct LiveMenuConfig {
   // The slipstream ("slipstream"), missing in older files too. No driver setting:
   // it counts whoever drives, and for the player as well.
   Slipstream slipstream = Slipstream::kOff;
+  // Nitrous and KERS for opponents ("opponentNitrous"). Missing means off.
+  OpponentNitrous opponent_nitrous = OpponentNitrous::kOff;
   double aggression = 0.5;
   bool native_catchup_disabled = true;
   // The view while racing ("raceCamera"). Missing means the game's own.
