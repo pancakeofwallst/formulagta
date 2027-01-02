@@ -201,7 +201,8 @@ These have a practised line:
 
 - Now and then a driver overdoes it and spins. That is the price of driving near the limit; if it happens at the same place
   every time, please report it.
-- How much slower Medium is than Hard differs from course to course. It is least on Street race, which is mostly flat out.
+- How much slower Medium is than Hard differs from course to course. It is least where a
+  race is mostly flat out, as on The Tunnel and Freeway Run.
 - The first wet race on a course is the most careful one, because the drivers learn each car's grip in the wet afresh.
 - A car that crashed far away from you and was put back on the track by the game sometimes crawls along until you come near.
 - Fun mode has been raced on one course so far, the Intermediate Loop. With the field closer together, cars may touch more often.
