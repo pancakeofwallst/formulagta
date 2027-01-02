@@ -93,6 +93,17 @@ void ConfigTrace::ObserveWriter(void* target, void* config,
   Publish(event);
 }
 
+int ConfigTrace::settings() const noexcept {
+  if (base_ == 0) return -1;
+  __try {
+    const std::uint32_t live = ReadU32(
+        reinterpret_cast<const void*>(base_ + kTableCountRva));
+    return static_cast<int>(std::min<std::uint32_t>(live, 1024));
+  } __except (EXCEPTION_EXECUTE_HANDLER) {
+    return -1;
+  }
+}
+
 bool ConfigTrace::SnapshotTable(std::uint64_t* hash,
                                 std::uint32_t* count) const noexcept {
   if (base_ == 0 || hash == nullptr || count == nullptr) {
