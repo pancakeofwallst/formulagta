@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.1.2
+
+Fixes for 1.1.1, for game build 1.0.2.1.
+
+- Better Drivers no longer hands the race to the game on the way round Full Loop and Airport Run (#11). The mod tells courses
+  apart by their checkpoints. Its file for Full Loop knew one of 15, and one checkpoint on Airport Run was stored 10 m from
+  where the game puts it. As soon as you drove past that point, the mod took the race for one on another course, and left
+  the next race there to the game as well. All course files now hold the checkpoints exactly where the game announces them.
+- A checkpoint the mod does not know is no longer enough to give up a course. Our drivers carry on while the checkpoints
+  stay on the course's own road and no other known course fits better. That also helps on courses the mod has learned
+  itself. Each such checkpoint is noted in the log as `course_kept`.
+- "Disable catch-up" now keeps the game's catch-up from running only while a race is on. Before, the mod left out that part of
+  the game from launch on, also in the menus and the open world. Races are the same as before.
+- After a crash, the window, the form on GitHub and the readme now say that Formula GTA logs every crash of the game, no
+  matter what caused it, and that the game, a driver or another mod can be behind it.
+- The log of a crash in which the mod's code was not running is kept. Before, it was deleted at the next start. The last five
+  are in `race_ai/other_crashes`. The mod still does not ask about them. Every crash log now also says whether the catch-up
+  was being left out.
+- If Windows drops the mod's keyboard hook, F12 works again at the next press. Before, it would have stayed dead until the
+  game was restarted. We could only test this outside the game, by taking the hook away.
+- A slider is saved once, when you let go of it. Before, every step of it was written to the disk.
+
 ## 1.1.1-rc.1
 
 A menu responsiveness update for 1.1.0, for game build 1.0.2.1. It was tested with

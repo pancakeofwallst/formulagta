@@ -177,10 +177,48 @@ bool RaceDirector::CurrentCourseFits() const {
          MarkersFit(*course_->path, course_->track.checkpoints, CurrentRule());
 }
 
-CheckpointRule RaceDirector::CurrentRule() const {
-  return !on_builtin_ && course_ != nullptr && course_->track.seeded
-             ? SeededCheckpoints(course_->path->centerline().closed)
+bool RaceDirector::GoesOnAlong(const PlannedPath& path,
+                               const RaceMarker& marker) const {
+  const RaceRecord& race = session_.record();
+  // The first checkpoint is what tells courses from the same start apart.
+  if (marker.t <= race.start_t + kStartPhaseSec) return false;
+  if (marker.kind == RaceMarkerKind::kFinish) return MarkerOnPath(path, marker.at);
+  const RaceMarker* last = nullptr;
+  for (const RaceMarker& other : race.markers) {
+    if (other.kind == RaceMarkerKind::kCheckpoint && other.t <= marker.t &&
+        std::hypot(other.at.x - marker.at.x, other.at.y - marker.at.y) >
+            kSameCheckpointM) {
+      last = &other;
+    }
+  }
+  return last != nullptr && MarkerAhead(path, last->at, marker.at);
+}
+
+bool RaceDirector::AnotherCourseFits() const {
+  const std::vector<RacerSample>& grid = session_.record().grid;
+  // Without checkpoints of its own, a course would fit anything.
+  if (!on_builtin_ && builtin_ != nullptr && !builtin_checkpoints_.empty() &&
+      GridFitM(*builtin_, grid).has_value() &&
+      MarkersFit(*builtin_, builtin_checkpoints_)) {
+    return true;
+  }
+  return std::any_of(
+      courses_.begin(), courses_.end(), [&](const auto& course) {
+        return course.get() != course_ && !course->track.checkpoints.empty() &&
+               GridFitM(*course->path, grid).has_value() &&
+               MarkersFit(*course->path, course->track.checkpoints, RuleFor(*course));
+      });
+}
+
+CheckpointRule RaceDirector::RuleFor(const Course& course) {
+  return course.track.seeded
+             ? SeededCheckpoints(course.path->centerline().closed)
              : CheckpointRule{};
+}
+
+CheckpointRule RaceDirector::CurrentRule() const {
+  return !on_builtin_ && course_ != nullptr ? RuleFor(*course_)
+                                            : CheckpointRule{};
 }
 
 void RaceDirector::AddTraffic(const TrafficSample& sample) {
@@ -234,8 +272,7 @@ void RaceDirector::ChooseCourse(bool at_start, double now) {
       const std::optional<double> fit = fit_of(*course->path, grid);
       if (!fit.has_value() ||
           !MarkersFit(*course->path, course->track.checkpoints,
-                      seeded ? SeededCheckpoints(course->path->centerline().closed)
-                             : CheckpointRule{})) {
+                      RuleFor(*course))) {
         continue;
       }
       ++fitting;
@@ -358,6 +395,24 @@ void RaceDirector::AddMarker(const RaceMarker& marker) {
         marker.t <= race.start_t + kStartPhaseSec &&
         !StandingStart(CurrentCheckpoints(), race, CurrentRule())) {
       ChooseCourse(false, marker.t);
+    }
+    return;
+  }
+  // One checkpoint our list does not have is no reason to leave the cars to the
+  // game while the race keeps to this course's road and no other course explains it
+  // better. Should it turn off later, its next checkpoint will show that.
+  if (!AnotherCourseFits() && GoesOnAlong(*path, marker)) {
+    const auto here = [&](const RaceMarker& other) {
+      return other.kind == marker.kind &&
+             std::hypot(other.at.x - marker.at.x, other.at.y - marker.at.y) <=
+                 kSameCheckpointM;
+    };
+    // Once per place, not once per lap.
+    if (marker.kind == RaceMarkerKind::kCheckpoint &&
+        std::count_if(race.markers.begin(), race.markers.end(), here) == 1) {
+      log_("course_kept checkpoint=" + Number(marker.at.x) + "," +
+           Number(marker.at.y) + " id=" + path->centerline().id +
+           " reason=not on the list but ahead on the course");
     }
     return;
   }
