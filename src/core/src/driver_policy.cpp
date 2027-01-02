@@ -13,13 +13,36 @@ double Clamp(double value, double low, double high) {
 }  // namespace
 
 double LapLossForSkill(double skill) {
-  return std::isfinite(skill) ? kMostLapLoss * (1.0 - Clamp(skill, 0.0, 1.0))
-                              : 0.0;
+  if (!std::isfinite(skill)) return 0.0;
+  double low_skill = 0.0;
+  double low_loss = kMostLapLoss;
+  for (const DifficultyLevel& level : kDifficultyLevels) {
+    if (skill < level.skill) {
+      const double share =
+          (level.skill - std::max(0.0, skill)) / (level.skill - low_skill);
+      return level.lap_loss + share * (low_loss - level.lap_loss);
+    }
+    low_skill = level.skill;
+    low_loss = level.lap_loss;
+  }
+  return 0.0;
 }
 
 double SkillWithLoss(double skill, double more_loss) {
   if (!(more_loss > 0.0)) return skill;
-  return std::max(0.0, skill - more_loss / kMostLapLoss);
+  const double loss = LapLossForSkill(skill) + more_loss;
+  double low_skill = 0.0;
+  double low_loss = kMostLapLoss;
+  for (const DifficultyLevel& level : kDifficultyLevels) {
+    if (loss > level.lap_loss) {
+      const double share =
+          (loss - level.lap_loss) / (low_loss - level.lap_loss);
+      return std::max(0.0, level.skill - share * (level.skill - low_skill));
+    }
+    low_skill = level.skill;
+    low_loss = level.lap_loss;
+  }
+  return 1.0;
 }
 
 double CautionForLapLoss(double loss) {

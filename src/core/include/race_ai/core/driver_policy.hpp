@@ -13,12 +13,12 @@ enum class DrivingMistake : std::uint8_t {
 };
 
 // With skill as pace, how much longer than the fastest driver's a lap takes, as
-// a share: nothing at skill 1 and this much at skill 0, evenly in between, so
-// that 0.05 of skill is one percent of a lap.
+// a share: nothing at skill 1, each named level's own loss at its skill
+// (kDifficultyLevels), this much at skill 0, and evenly in between.
 inline constexpr double kMostLapLoss = 0.20;
 [[nodiscard]] double LapLossForSkill(double skill);
 // The skill at which a lap takes this much longer still, never below 0. Exactly
-// the same skill for no loss.
+// the same skill for no loss. Nobody loses more than kMostLapLoss in all.
 [[nodiscard]] double SkillWithLoss(double skill, double more_loss);
 // Share of the easy speed plan that costs that much time. Simulated alone on five
 // circuits with 20 pairs of car and course (2026-12-24): within about one percent
@@ -26,13 +26,24 @@ inline constexpr double kMostLapLoss = 0.20;
 [[nodiscard]] double CautionForLapLoss(double loss);
 
 // The settings screen's named levels. They differ in driving alone. Between them
-// it says "Custom".
+// it says "Custom". Players' settings are saved as the skill, so to make a level
+// slower or faster change its loss and never its skill. From the slowest to the
+// fastest, and Hard loses nothing.
+//
+// Up to 1.1 the losses were 10, 5 and 2%. Two percent was too little to notice:
+// calculated, it came to 1.8% on Street race, where a car runs flat out nine
+// tenths of the way and has little to lose in corners. Medium now drives
+// the plan that Easy had.
 struct DifficultyLevel {
   const char* name;
   double skill;
+  double lap_loss;
 };
 inline constexpr DifficultyLevel kDifficultyLevels[] = {
-    {"Very Easy", 0.50}, {"Easy", 0.75}, {"Medium", 0.90}, {"Hard", 1.00}};
+    {"Very Easy", 0.50, 0.13},
+    {"Easy", 0.75, 0.09},
+    {"Medium", 0.90, 0.05},
+    {"Hard", 1.00, 0.00}};
 inline constexpr int kDifficultyLevelCount = 4;
 // Max Verstappen mode is a switch of its own, and it cheats: the drivers do all
 // they can, whatever level is chosen, and their cars get extra speed
