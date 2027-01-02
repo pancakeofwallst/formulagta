@@ -139,6 +139,34 @@ inline constexpr std::uint64_t kRainLevelRva = 0x0AB46204u;
 inline constexpr std::uint64_t kRoadWetnessRva = 0x0AB46220u;
 inline constexpr std::uint64_t kPuddlesRva = 0x0AB4622Cu;
 inline constexpr std::uint64_t kWetnessOverrideRva = 0x0AB46410u;
+// The game's view-mode object, race_camera.cpp. All of it is public knowledge of
+// this build: ChuangHoward902/first-person-native and Kerosene (both MIT) for the
+// object, its two fields and the switch, DriveView (MIT) for the function that
+// finds the object, VISE (MIT) for the picture's camera.
+// The whole function: answers with the object, or with nothing while there is none.
+inline constexpr std::uint64_t kViewObjectRva = 0x05073C20u;
+inline constexpr std::uint8_t kViewObjectCode[] = {
+    0x48, 0x83, 0xec, 0x28, 0xe8, 0xa7, 0x00, 0x00, 0x00, 0x84,
+    0xc0, 0x74, 0x09, 0x48, 0x83, 0xc4, 0x28, 0xe9, 0x0a, 0x00,
+    0x00, 0x00, 0x31, 0xc0, 0x48, 0x83, 0xc4, 0x28, 0xc3};
+inline constexpr std::uint64_t kViewTableRva = 0x065B7D70u;
+// The object's sixth function is its update, which calls the switch below.
+inline constexpr std::uint64_t kViewUpdateRva = 0x042240E0u;
+// The switch reads the one-time request at +0xa4 and the lasting one at +0xa8,
+// and compares the mode shown, at +0x98, with 2 for first person.
+inline constexpr std::uint64_t kViewSwitchRva = 0x00AA00F0u;
+inline constexpr std::uint8_t kViewSwitchCode[] = {
+    0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xce, 0x8b,
+    0x89, 0xa4, 0x00, 0x00, 0x00, 0x8b, 0x9e, 0xa8, 0x00, 0x00, 0x00};
+inline constexpr std::uint64_t kViewCompareRva = kViewSwitchRva + 0x41u;
+inline constexpr std::uint8_t kViewCompareCode[] = {0x83, 0xbe, 0x98, 0x00,
+                                                    0x00, 0x00, 0x02};
+inline constexpr std::uint64_t kViewShown = 0x98;
+inline constexpr std::uint64_t kViewRequest = 0xa8;
+// The camera the last picture was made with. Only read, for the discovery log.
+inline constexpr std::uint64_t kPictureCameraRva = 0x0A02CF40u;
+static_assert(sizeof(kViewObjectCode) == 29);
+static_assert(sizeof(kViewSwitchCode) == 22);
 static_assert(sizeof(kRaceUpdateModeAPrologue) == 19);
 static_assert(sizeof(kRacePhase1ModeAPrologue) == 13);
 static_assert(sizeof(kRacePhase0ModeAPrologue) == 10);

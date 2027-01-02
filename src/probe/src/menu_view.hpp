@@ -11,7 +11,7 @@ namespace race_ai::menu {
 
 inline constexpr float kPanelW = 760.0f;
 // With the sliders folded out, the tallest it gets.
-inline constexpr float kPanelMaxH = 986.0f;
+inline constexpr float kPanelMaxH = 1036.0f;
 
 enum Row : int {
   kRowCatchup = 0,
@@ -23,6 +23,7 @@ enum Row : int {
   kRowTweaks,
   kRowPace,
   kRowAggression,
+  kRowCamera,
   kRowReset,
   kRowReport,
   kRowCount,
@@ -35,6 +36,8 @@ struct Screen {
   int selected = 0;
   // The sliders under the difficulty are folded out.
   bool tweaks_open = false;
+  // The mod can change the view in this game. Without that there is no such row.
+  bool camera_works = false;
   // Races are being recorded for a problem report. Never saved: it is off again
   // at every start of the game.
   bool recording = false;
@@ -70,6 +73,8 @@ class Canvas {
 // Whether a row does anything now. The others are grey.
 [[nodiscard]] bool RowWorks(const core::LiveMenuConfig& state, int row);
 [[nodiscard]] float PanelHeight(const Screen& screen);
+// Shows or hides the row for the view, and never leaves a hidden one selected.
+void SetCameraWorks(Screen* screen, bool works);
 
 void Draw(const Screen& screen, const char* version, Canvas* canvas);
 

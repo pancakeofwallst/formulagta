@@ -246,6 +246,8 @@ void NativeTrace::SetCurrentScript(std::uint32_t source_script,
   tls_source_thread = source_thread;
 }
 
+std::uint32_t NativeTrace::CurrentScript() noexcept { return tls_source_script; }
+
 void NativeTrace::ObserveHistogram(std::uint32_t source,
                                    std::uint32_t handler_rva,
                                    const void* call_context) noexcept {

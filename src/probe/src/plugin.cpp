@@ -5,6 +5,7 @@
 #include "crash_log.hpp"
 #include "problem_report.hpp"
 #include "slipstream_switch.hpp"
+#include "race_camera.hpp"
 
 #include "race_ai/probe/build_identity.hpp"
 #include "race_ai/probe/native_config_trace.hpp"
@@ -2913,6 +2914,7 @@ ScriptRegistry g_scripts;
 InlineDetour g_detour;
 InterpreterTap g_native_tap;
 NativeTrace g_native_trace;
+race_ai::probe::RaceCameraRuntime g_race_camera;
 ConfigTrace g_config_trace;
 InlineDetour g_writer_detour;
 InlineDetour g_consumer_detour;
@@ -3018,6 +3020,8 @@ void __cdecl ObserveNativeCall(void* call_context, void* handler) noexcept {
   g_native_trace.Observe(call_context, handler);
   ObserveRaceMarker(call_context, handler);
   ObserveSlipstreamCall(call_context, handler);
+  g_race_camera.OnNative(call_context, handler, NativeTrace::CurrentScript(),
+                         g_native_trace.player());
 }
 
 // Racers are the cars the game's race update sets a speed for. Everyone else on
@@ -3695,6 +3699,7 @@ class VehicleWatch final {
     const bool player_known = g_native_trace.player().At(qpc, tsc_hz, &player);
     const std::size_t count = Read(
         base, player_known ? player.x : x, player_known ? player.y : y, x, y);
+    if (player_known && g_race_camera.tracing()) ShowCamera(player, count);
     std::fill_n(racing_.begin(), count, false);
     g_track_guide.SeeVehicles(vehicles_.data(), count, qpc, tsc_hz,
                               player_known ? &player : nullptr, racing_.data());
@@ -3751,6 +3756,22 @@ class VehicleWatch final {
     }
     found_ = static_cast<std::uint32_t>(count);
     return count;
+  }
+
+  // The discovery log for the camera wants to know which car is the player's.
+  void ShowCamera(const race_ai::core::PlayerVehicleState& player,
+                  std::size_t count) noexcept {
+    const race_ai::core::VehicleReading* players = nullptr;
+    double nearest = 3.0;
+    for (std::size_t index = 0; index < count; ++index) {
+      const double away = std::hypot(vehicles_[index].x - player.x,
+                                     vehicles_[index].y - player.y);
+      if (away < nearest) {
+        nearest = away;
+        players = &vehicles_[index];
+      }
+    }
+    if (players != nullptr) g_race_camera.SeePlayersCar(*players);
   }
 
   // Which cars stand or drive where, for comparing one race with the next.
@@ -6371,6 +6392,8 @@ DWORD RunWorker() {
   // Development only: the slipstream's on/off test, whatever the menu says.
   const std::wstring slipstream_test_path =
       data_directory + L"\\slipstream_test.flag";
+  const std::wstring camera_trace_path = data_directory + L"\\camera_trace.flag";
+  std::unique_ptr<LogFile> camera_log;  // Only once that file is there.
   log.Line("probe_start version=" RACE_AI_PROBE_VERSION
            " mode=mapping-bursts-command-scalar-trace-and-opt-in-control");
   char capacity_line[224];
@@ -7057,6 +7080,10 @@ DWORD RunWorker() {
             std::memcmp(lookup, hook_sites::kPhysicsPartLookup,
                         sizeof(lookup)) == 0;
         g_physics_records.store(physics_records, std::memory_order_release);
+        std::string camera_error;
+        log.Line(g_race_camera.Bind(game_base, &camera_error)
+                     ? "race_camera_known=true"
+                     : ("race_camera_known=false reason=" + camera_error).c_str());
         log.Line(physics_records ? "physics_records=true"
                                  : "physics_records=false");
         char line[192];
@@ -7868,6 +7895,7 @@ DWORD RunWorker() {
           WriteSlipstreamSamples(block, poll_qpc, tsc_hz, &slipstream_test);
         }
       }
+      if (feed_reader.RacingWithin(poll_qpc, 1u)) g_race_camera.SeeRace();
       race_ai::core::PlayerVehicleState player;
       if (feed_reader.RacingWithin(poll_qpc, 1u) &&
           g_native_trace.player().At(poll_qpc, hz, &player)) {
@@ -8042,6 +8070,26 @@ DWORD RunWorker() {
       }
       g_ingame_menu.SetCourseStatus(director->status());
       race_ai::crash::SetRace(director->status());
+    }
+    {
+      g_race_camera.Want(menu_overlay ? menu_overlay->race_camera
+                                      : race_ai::core::RaceCamera::kGame);
+      g_ingame_menu.SetCameraWorks(native_ok && g_race_camera.works());
+      const bool trace = FileExists(camera_trace_path);
+      if (trace && camera_log == nullptr) {
+        camera_log = std::make_unique<LogFile>();
+        const bool opened =
+            camera_log->Open(data_directory + L"\\camera_trace.log");
+        camera_log->Unhurried();
+        camera_log->EndAfter(200000);
+        log.Line(opened ? "camera_trace_open=true" : "camera_trace_open=false");
+      }
+      g_race_camera.Trace(trace);
+      std::string line;
+      if (camera_log != nullptr) {
+        while (g_race_camera.NextTraceLine(&line)) camera_log->Line(line.c_str());
+      }
+      while (g_race_camera.News(&line)) log.Line(line.c_str());
     }
     if (keep_logs && hook_ok && now >= next_snapshot) {
       LogSnapshot(&log);
@@ -8230,6 +8278,9 @@ DWORD RunWorker() {
   g_speed_help.on.store(false, std::memory_order_relaxed);
   g_speed_help.TidyUp(true);
   g_stock_slipstream.GiveBack();
+  // Needs the hook behind the scripts' calls, so before that is taken out.
+  g_race_camera.SwitchOff();
+  if (!g_race_camera.WaitUntilBack(2500)) log.Line("race_camera_back=false");
   bool restored = true;
   std::string restore_error;
   g_mode_a_capture.store(false, std::memory_order_release);
@@ -8614,6 +8665,7 @@ void GiveUp(const char* reason) noexcept {
   g_track_guide.SwitchOff();
   g_mode_a_control.SwitchOff();
   g_driver_skill.SwitchOff();
+  g_race_camera.SwitchOff();  // The hook stays, and gives the view back.
   g_speed_help.on.store(false, std::memory_order_relaxed);
   g_stock_slipstream.GiveBack();
   g_config_catchup_disabled.store(false, std::memory_order_release);

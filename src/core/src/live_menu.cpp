@@ -23,9 +23,11 @@ bool UnitNumber(const JsonValue& value, double* out) {
   return true;
 }
 
-std::string TwoDecimals(double value) {
-  char text[400];  // The largest number there is has 309 digits.
-  std::snprintf(text, sizeof(text), "%.2f", value);
+// What UnitNumber accepts, whatever the number is.
+std::string UnitText(double value) {
+  if (!(value >= 0.0)) value = 0.0;
+  char text[16]{};
+  std::snprintf(text, sizeof(text), "%.2f", value > 1.0 ? 1.0 : value);
   return text;
 }
 
@@ -84,6 +86,10 @@ LiveMenuParseResult ParseLiveMenuStorage(std::string_view text,
     if (!wake->IsString()) return Invalid("slipstream must be a string");
     result.config.slipstream = SlipstreamFromName(wake->AsString());
   }
+  if (const JsonValue* camera = entry->Find("raceCamera"); camera != nullptr) {
+    if (!camera->IsString()) return Invalid("raceCamera must be a string");
+    result.config.race_camera = RaceCameraFromKey(camera->AsString());
+  }
   result.status = LiveMenuParseStatus::kOk;
   result.config.enabled = enabled->AsBool();
   result.config.native_catchup_disabled = catchup->AsBool();
@@ -91,21 +97,23 @@ LiveMenuParseResult ParseLiveMenuStorage(std::string_view text,
 }
 
 std::string SerializeLiveMenuStorage(const LiveMenuConfig& config) {
-  // As long as it has to be: a cut text would be thrown away as broken.
+  // Grows with its keys: a buffer of a fixed size would cut the file off.
   const auto flag = [](bool on) { return on ? "true" : "false"; };
-  std::string text = "{\"live_controls\":{\"enabled\":";
-  text += flag(config.enabled);
-  text += ",\"skill\":" + TwoDecimals(config.skill);
-  text += ",\"verstappen\":";
-  text += flag(config.extra_speed);
-  text += ",\"funMode\":";
-  text += flag(config.fun_mode);
-  text += ",\"slipstream\":\"";
-  text += SlipstreamName(config.slipstream);
-  text += "\",\"aggression\":" + TwoDecimals(config.aggression);
-  text += ",\"nativeCatchUpDisabled\":";
-  text += flag(config.native_catchup_disabled);
-  text += "}}\n";
+  std::string text = "{\"live_controls\":{";
+  text.append("\"enabled\":").append(flag(config.enabled));
+  text.append(",\"skill\":").append(UnitText(config.skill));
+  text.append(",\"verstappen\":").append(flag(config.extra_speed));
+  text.append(",\"funMode\":").append(flag(config.fun_mode));
+  text.append(",\"slipstream\":\"")
+      .append(SlipstreamName(config.slipstream))
+      .append("\"");
+  text.append(",\"aggression\":").append(UnitText(config.aggression));
+  text.append(",\"nativeCatchUpDisabled\":")
+      .append(flag(config.native_catchup_disabled));
+  text.append(",\"raceCamera\":\"")
+      .append(RaceCameraKey(config.race_camera))
+      .append("\"");
+  text.append("}}\n");
   return text;
 }
 

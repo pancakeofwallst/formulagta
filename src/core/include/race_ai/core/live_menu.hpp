@@ -2,6 +2,7 @@
 
 #include "race_ai/core/driver_policy.hpp"
 #include "race_ai/core/slipstream.hpp"
+#include "race_ai/core/race_camera.hpp"
 
 #include <string>
 #include <string_view>
@@ -28,6 +29,8 @@ struct LiveMenuConfig {
   Slipstream slipstream = Slipstream::kOff;
   double aggression = 0.5;
   bool native_catchup_disabled = true;
+  // The view while racing ("raceCamera"). Missing means the game's own.
+  RaceCamera race_camera = RaceCamera::kGame;
 };
 
 // Whether fun mode does anything with these settings. While it does, the plugin

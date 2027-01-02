@@ -32,6 +32,11 @@ class IngameMenuRuntime final {
   // The mod does nothing, because this is not the game it was made for.
   void SetOff(bool off) noexcept { off_.store(off, std::memory_order_release); }
 
+  // The mod can change the view while racing, so there is a row for it.
+  void SetCameraWorks(bool works) noexcept {
+    camera_works_.store(works, std::memory_order_release);
+  }
+
   // The player wants races recorded for a problem report. Off at every start.
   [[nodiscard]] bool report_wanted() const noexcept {
     return report_wanted_.load(std::memory_order_acquire);
@@ -105,4 +110,5 @@ class IngameMenuRuntime final {
   std::atomic<std::uint64_t> report_news_{0};
   std::atomic<bool> crash_waiting_{false};
   std::atomic<bool> off_{false};
+  std::atomic<bool> camera_works_{false};
 };
