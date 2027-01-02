@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Medium, Easy and Very Easy are slower, so that the difference to Hard shows: a lap takes about 5, 9 and 13% longer, where
+  it was 2, 5 and 10%. They brake earlier and corner more slowly, as before. Hard and Verstappen mode are unchanged. A pace
+  of your own below full is slower too, and so are the game's own drivers in dirt and motorcycle races.
+
 ## 1.1.1-rc.1
 
 A menu responsiveness update for 1.1.0, for game build 1.0.2.1. It was tested with

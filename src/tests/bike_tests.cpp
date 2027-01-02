@@ -245,12 +245,14 @@ void DifficultyAndFun() {
   const auto share = [&](double skill, double loss) {
     return PlanBike(skill, loss, BikeView{}, nullptr, 0, config).share;
   };
-  CHECK(std::abs(share(0.90, 0.0) - 0.98) < 1e-9);  // Medium
-  CHECK(std::abs(share(0.50, 0.0) - 0.90) < 1e-9);  // Very Easy
+  for (const DifficultyLevel& level : kDifficultyLevels) {
+    CHECK(std::abs(share(level.skill, 0.0) - (1.0 - level.lap_loss)) < 1e-9);
+  }
   // The same as what the game's drivers are held to without this.
   CHECK(share(0.75, 0.0) == 1.0 - LapLossForSkill(0.75));
   CHECK(std::abs(share(1.0, 0.10) - 0.90) < 1e-9);
-  CHECK(std::abs(share(0.90, 0.10) - 0.88) < 1e-9);
+  // Medium's own 5% and what he gives away for the player's sake.
+  CHECK(std::abs(share(0.90, 0.10) - 0.85) < 1e-9);
   CHECK(std::abs(share(0.90, 0.20) - 0.80) < 1e-9);  // No more than that.
 
   // On the road: twenty laps of a 1,000 m ring, slower in two bends, teach the

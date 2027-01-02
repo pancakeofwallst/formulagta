@@ -38,8 +38,8 @@ Press F12 in the game. Arrow keys choose and change, R resets, F12 closes.
                         gets extra speed or grip.
                         Only where the mod drives your opponents.
   Difficulty            Very Easy, Easy, Medium (the start) or Hard. Hard is as fast
-                        as the drivers get in honest cars. A lap takes about 2%
-                        longer on Medium, 5% on Easy, 10% on Very Easy.
+                        as the drivers get in honest cars. A lap takes about 5%
+                        longer on Medium, 9% on Easy, 13% on Very Easy.
   Fine-tune             Folds out two sliders. Pace is the difficulty in small
                         steps. Aggression is how closely they race you; it does not
                         change their speed.
