@@ -1,6 +1,7 @@
 #pragma once
 
 #include "race_ai/core/live_menu.hpp"
+#include "race_ai/core/race_setup.hpp"
 
 #include <windows.h>
 
@@ -27,6 +28,8 @@ class IngameMenuRuntime final {
   void SetStoragePath(const std::wstring& path);
   void SetSnapshot(const race_ai::core::LiveMenuConfig& snapshot);
   void SetDefaults(const race_ai::core::LiveMenuConfig& defaults);
+  // What the page "Race setup" works on. Before Start; it must outlive this.
+  void SetRaceSetup(race_ai::core::RaceSetupDesk* desk) { race_setup_ = desk; }
   // Which course is being raced and who is driving it.
   void SetCourseStatus(const std::string& status);
   // The mod does nothing, because this is not the game it was made for.
@@ -98,6 +101,7 @@ class IngameMenuRuntime final {
   std::string crash_log_;
   std::filesystem::path crash_zip_;
 
+  race_ai::core::RaceSetupDesk* race_setup_ = nullptr;
   HMODULE module_ = nullptr;
   std::thread thread_;
   HANDLE stop_event_ = nullptr;

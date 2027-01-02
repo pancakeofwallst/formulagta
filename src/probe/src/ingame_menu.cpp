@@ -4,6 +4,7 @@
 #include "max_sound.hpp"
 #include "menu_canvas.hpp"
 #include "menu_view.hpp"
+#include "race_setup_view.hpp"
 
 #include <algorithm>
 #include <array>
@@ -355,6 +356,11 @@ struct IngameMenuRuntime::Window {
         }
         return 0;
       }
+      if (self->screen.setup.open && message == WM_LBUTTONDOWN) {
+        self->ChangeSetup(
+            race_ai::menu::SetupClick(&self->screen.setup, x, y));
+        return 0;
+      }
       switch (message) {
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
@@ -436,6 +442,7 @@ struct IngameMenuRuntime::Window {
     if (!screen.off) screen.status = kReadyText;
     screen.recording = owner->report_wanted();
     if (screen.recording) TellReport();
+    TellSetup();
     return Appear();
   }
 
@@ -531,6 +538,10 @@ struct IngameMenuRuntime::Window {
   }
 
   void Press(Action action) {
+    if (!asking && screen.setup.open) {
+      ChangeSetup(race_ai::menu::SetupPress(&screen.setup, action));
+      return;
+    }
     if (!asking) {
       Change(race_ai::menu::Apply(&screen, action, owner->Defaults()));
       return;
@@ -590,6 +601,38 @@ struct IngameMenuRuntime::Window {
     dirty = true;
   }
 
+  // Shows the race setup as it is now; the mod switches it off after the race.
+  void TellSetup() {
+    if (owner->race_setup_ == nullptr) return;
+    race_ai::menu::SetupPage& page = screen.setup;
+    const race_ai::core::RaceSetup setup = owner->race_setup_->setup();
+    const race_ai::core::SetupPhase phase = owner->race_setup_->phase();
+    if (setup == page.setup && phase == page.phase) return;
+    page.setup = setup;
+    page.phase = phase;
+    dirty = true;
+  }
+
+  void ChangeSetup(const race_ai::menu::SetupWish& wish) {
+    race_ai::menu::SetupPage& page = screen.setup;
+    dirty = true;
+    if (wish.close) page.open = false;
+    race_ai::core::RaceSetupDesk* const desk = owner->race_setup_;
+    if (desk == nullptr) return;
+    // Only when the player asked for it: the race may just have ended. Off comes
+    // first, as it has to work even when nothing can be saved.
+    const bool shown_on = page.phase != race_ai::core::SetupPhase::kOff;
+    if (shown_on && !wish.on) desk->Switch(false);
+    if (wish.setup != page.setup) {
+      page.status_is_error = !desk->Save(wish.setup);
+      page.status = page.status_is_error
+                        ? "Could not save. The old setup still applies."
+                        : "Saved.";
+    }
+    if (wish.on && !shown_on) desk->Switch(true);
+    TellSetup();
+  }
+
   void Change(const race_ai::core::LiveMenuConfig& next) {
     const auto& now = screen.state;
     dirty = true;
@@ -636,7 +679,9 @@ struct IngameMenuRuntime::Window {
                       width * 0.96f / race_ai::menu::kPanelW});
     const int w = static_cast<int>(std::lround(race_ai::menu::kPanelW * scale));
     const float panel = asking ? race_ai::menu::CrashPanelHeight()
-                               : race_ai::menu::PanelHeight(screen);
+                        : screen.setup.open
+                            ? race_ai::menu::SetupPanelHeight(screen.setup)
+                            : race_ai::menu::PanelHeight(screen);
     const float tallest = asking ? panel : race_ai::menu::kPanelMaxH;
     const int h = static_cast<int>(std::lround(panel * scale));
     HDC desk = GetDC(nullptr);
@@ -659,6 +704,9 @@ struct IngameMenuRuntime::Window {
         race_ai::menu::GdiCanvas canvas(&picture, scale);
         if (asking) {
           race_ai::menu::DrawCrash(crash, RACE_AI_PROBE_VERSION, &canvas);
+        } else if (screen.setup.open) {
+          race_ai::menu::DrawSetup(screen.setup, screen.off,
+                                   RACE_AI_PROBE_VERSION, &canvas);
         } else {
           race_ai::menu::Draw(screen, RACE_AI_PROBE_VERSION, &canvas);
         }
@@ -887,6 +935,15 @@ void IngameMenuRuntime::ThreadMain() {
           bool closing = false;
           KeptKeys::Press press{};
           while (window.keys.Take(&press)) {
+            if (press.code != VK_F12 && !window.asking &&
+                window.screen.setup.open &&
+                (press.code == VK_ESCAPE || press.code == VK_BACK)) {
+              if (!press.repeated) {
+                window.screen.setup.open = false;
+                window.dirty = true;
+              }
+              continue;
+            }
             if (press.code == VK_F12 || press.code == VK_ESCAPE ||
                 press.code == VK_BACK) {
               if (!press.repeated &&
@@ -916,6 +973,7 @@ void IngameMenuRuntime::ThreadMain() {
         window.TellOpened();
         window.TellOff();
         window.TellCamera();
+        if (!window.asking) window.TellSetup();
         if (!window.asking && report_news_.load(std::memory_order_acquire) !=
             window.report_seen) {
           window.TellReport();
@@ -934,6 +992,7 @@ void IngameMenuRuntime::ThreadMain() {
   ready_.store(false, std::memory_order_release);
   // Nobody can switch the recording off any more, so it is packed now.
   if (failed()) EndReport();
+  if (failed() && race_setup_ != nullptr) race_setup_->Switch(false);
   UnregisterClassW(kClassName, module_);
   Gdiplus::GdiplusShutdown(gdi);
 }

@@ -164,11 +164,15 @@ void TestMenu() {
     CHECK(read.config.slipstream == choice);
     CHECK(read.config.fun_mode && read.config.skill == 0.65);
   }
-  // Numbers no slider can give do not cut the text short.
+  // Numbers no slider can give neither cut the text short nor spoil it.
   config.skill = 1e300;
   config.aggression = -1e300;
-  const std::string longest = core::SerializeLiveMenuStorage(config);
-  CHECK(longest.size() > 256 && longest.substr(longest.size() - 3) == "}}\n");
+  config.slipstream = Slipstream::kGame;
+  const auto wild =
+      core::ParseLiveMenuStorage(core::SerializeLiveMenuStorage(config));
+  CHECK(wild.status == core::LiveMenuParseStatus::kOk);
+  CHECK(wild.config.skill == 1.0 && wild.config.aggression == 0.0);
+  CHECK(wild.config.slipstream == Slipstream::kGame);
   const std::string head =
       "{\"live_controls\":{\"enabled\":true,\"skill\":1,\"aggression\":0.5,"
       "\"nativeCatchUpDisabled\":true";

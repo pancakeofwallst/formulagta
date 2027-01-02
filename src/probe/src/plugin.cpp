@@ -2907,6 +2907,10 @@ std::atomic<bool> g_mode_a_capture{false};
 CarDataQueue g_car_data_queue;
 std::array<std::atomic<std::uint64_t>, 12> g_mode_a_site_events{};
 std::atomic<std::uint64_t> g_game_base{0};
+race_ai::core::RaceSetupDesk g_race_setup;
+// What the game's own setting for a wet road was before a race set up by the player.
+// Only the worker thread uses it.
+race_ai::core::BorrowedValue g_setup_road;
 IngameMenuRuntime g_ingame_menu;
 std::atomic<std::uint64_t> g_driver_policy_modified{0};
 std::atomic<std::uint64_t> g_driver_policy_mistakes{0};
@@ -3063,6 +3067,21 @@ bool SwapLive(std::uint64_t address, float from, float to) noexcept {
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     return false;
   }
+}
+
+// Makes the road as wet as the player's race setup wants it, or puts the game's own
+// setting back. True when it wrote something.
+bool SetUpRoad(std::optional<float> wanted) noexcept {
+  const std::uint64_t base = g_game_base.load(std::memory_order_acquire);
+  if (base == 0) return false;
+  const std::uint64_t address = base + hook_sites::kWetnessOverrideRva;
+  float now = 0.0f;
+  if (!CopyLive(address, &now, sizeof(now))) return false;
+  const auto write = g_setup_road.Next(now, wanted);
+  if (!write) return false;
+  const bool written = SwapLive(address, write->from, write->to);
+  g_setup_road.Done(*write, written);
+  return written;
 }
 
 // One part of a car: which column of the game's table names it, and where in the
@@ -6412,6 +6431,12 @@ DWORD RunWorker() {
   const std::wstring policy_path = data_directory + L"\\race_ai.json";
   const std::wstring menu_storage_path = data_directory + L"\\live_controls.json";
   g_ingame_menu.SetStoragePath(menu_storage_path);
+  log.Line(g_race_setup.Load(std::filesystem::path(data_directory) /
+                             L"race_setup.json") ==
+                   race_ai::core::RaceSetupDesk::LoadResult::kInvalid
+               ? "race_setup invalid using=as_in_the_game"
+               : "race_setup on=false");
+  g_ingame_menu.SetRaceSetup(&g_race_setup);
   race_ai::core::DriverPolicyConfig base_policy_config{};
   std::uint32_t base_policy_seed = 0;
   bool base_catchup_disabled = true;
@@ -6754,6 +6779,7 @@ DWORD RunWorker() {
   Weather last_weather;
   bool weather_logged = false;
   bool road_made_wet = false;
+  bool setup_road_lost = false;
   std::uint64_t full_physics_logged = 0;
   std::uint64_t game_drivers_held_logged = 0;
   std::uint64_t sight_logged = 0;
@@ -7896,6 +7922,27 @@ DWORD RunWorker() {
         }
       }
       if (feed_reader.RacingWithin(poll_qpc, 1u)) g_race_camera.SeeRace();
+      // Our own test setting for the road comes first.
+      if (track_config.wet_road_test < 0.0) {
+        g_race_setup.Poll(feed_reader.RacingWithin(poll_qpc, 5u),
+                          director->latest_race(),
+                          static_cast<double>(GetTickCount64()) / 1000.0);
+        const std::optional<float> wanted = g_race_setup.RoadWanted();
+        if (SetUpRoad(wanted)) {
+          char setup_line[96];
+          std::snprintf(setup_line, sizeof(setup_line),
+                        "race_setup road=%s wetness=%.2f",
+                        wanted ? "set" : "as_in_the_game",
+                        wanted ? static_cast<double>(*wanted) : -1.0);
+          log.Line(setup_line);
+        }
+        if (g_setup_road.lost() != setup_road_lost) {
+          setup_road_lost = g_setup_road.lost();
+          if (setup_road_lost) log.Line("race_setup road=taken_by_the_game");
+        }
+      } else if (g_setup_road.held()) {
+        SetUpRoad(std::nullopt);
+      }
       race_ai::core::PlayerVehicleState player;
       if (feed_reader.RacingWithin(poll_qpc, 1u) &&
           g_native_trace.player().At(poll_qpc, hz, &player)) {
@@ -8281,6 +8328,7 @@ DWORD RunWorker() {
   // Needs the hook behind the scripts' calls, so before that is taken out.
   g_race_camera.SwitchOff();
   if (!g_race_camera.WaitUntilBack(2500)) log.Line("race_camera_back=false");
+  SetUpRoad(std::nullopt);
   bool restored = true;
   std::string restore_error;
   g_mode_a_capture.store(false, std::memory_order_release);
@@ -8677,6 +8725,7 @@ void GiveUp(const char* reason) noexcept {
   g_calm_game_drivers.store(0.0f, std::memory_order_relaxed);
   g_game_driver_pace.store(1.0f, std::memory_order_relaxed);
   g_race_active.store(false, std::memory_order_relaxed);
+  SetUpRoad(std::nullopt);
   g_mode_a_capture.store(false, std::memory_order_release);
   g_deep_diagnostics.store(false, std::memory_order_release);
 
