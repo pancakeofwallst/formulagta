@@ -51,6 +51,11 @@ std::array<std::atomic<char>, 96> g_race{};
 std::array<std::atomic<std::uint64_t>, kMostOwnedRanges> g_owned_begin{};
 std::array<std::atomic<std::uint64_t>, kMostOwnedRanges> g_owned_end{};
 std::atomic<bool> g_game_known{false};
+std::atomic<std::uint64_t> g_catchup_calls{0};
+std::atomic<std::uint64_t> g_catchup_skipped{0};
+std::atomic<std::uint64_t> g_catchup_at{0};
+std::atomic<DWORD> g_catchup_thread{0};
+std::atomic<bool> g_catchup_last{false};
 std::atomic<LPTOP_LEVEL_EXCEPTION_FILTER> g_next{nullptr};
 std::atomic<DWORD> g_crashed_thread{0};
 const EXCEPTION_POINTERS* g_crash = nullptr;
@@ -331,6 +336,26 @@ void Write(const EXCEPTION_POINTERS& crash) {
     race[i] = g_race[i].load(std::memory_order_relaxed);
   }
   paper.Text("race: ").Text(race[0] != '\0' ? race : "none").Line();
+  paper.Text("catch-up: ");
+  if (const std::uint64_t calls =
+          g_catchup_calls.load(std::memory_order_relaxed);
+      calls == 0) {
+    paper.Text("never called").Line();
+  } else {
+    const std::uint64_t last = g_catchup_at.load(std::memory_order_relaxed);
+    const std::uint64_t ticks = GetTickCount64();
+    paper.Text("called ").Number(calls).Text(" times, skipped ");
+    paper.Number(g_catchup_skipped.load(std::memory_order_relaxed));
+    paper.Text(", last ").Number(ticks > last ? ticks - last : 0);
+    paper.Text(" ms before on ");
+    paper.Text(g_catchup_thread.load(std::memory_order_relaxed) ==
+                       g_crashed_thread.load(std::memory_order_relaxed)
+                   ? "this thread and "
+                   : "another thread and ");
+    paper.Text(g_catchup_last.load(std::memory_order_relaxed) ? "skipped"
+                                                              : "run");
+    paper.Line();
+  }
   paper.Text("other mods: ").Text(g_others[0] != '\0' ? g_others : "none");
   paper.Line();
   paper.Text("registers:").Line();
@@ -587,6 +612,14 @@ void SetRace(const std::string& text) noexcept {
 
 void SetGameKnown(bool known) noexcept {
   g_game_known.store(known, std::memory_order_relaxed);
+}
+
+void NoteCatchUp(bool skipped) noexcept {
+  g_catchup_calls.fetch_add(1, std::memory_order_relaxed);
+  if (skipped) g_catchup_skipped.fetch_add(1, std::memory_order_relaxed);
+  g_catchup_at.store(GetTickCount64(), std::memory_order_relaxed);
+  g_catchup_thread.store(GetCurrentThreadId(), std::memory_order_relaxed);
+  g_catchup_last.store(skipped, std::memory_order_relaxed);
 }
 
 }  // namespace race_ai::crash

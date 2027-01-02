@@ -23,9 +23,15 @@ inline constexpr std::uint64_t kMostRecorded = 90u * 1000u * 1000u;
 [[nodiscard]] bool Prepare(const std::filesystem::path& data);
 
 struct Unfinished {
-  bool any = false;   // There is something to pack.
-  std::string crash;  // The log of the crash, if it was one.
+  bool any = false;    // There is something to pack.
+  std::string crash;   // The log of the crash, if the mod was part of it.
+  bool other = false;  // It was not, and the log went to the folder below.
 };
+// Crashes that do not show the mod, for when somebody asks about them: the mod
+// makes no report of them and does not bring them up. 1-crash.log is the newest,
+// and 1-probe.log is how the mod started that time.
+inline constexpr wchar_t kOtherCrashes[] = L"other_crashes";
+inline constexpr int kMostOtherCrashes = 5;
 // The game crashed, or was closed while recording: puts that session's start-up
 // log beside what is there of it, before this session's takes its place.
 Unfinished KeepUnfinished(const std::filesystem::path& data);

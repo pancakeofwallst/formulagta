@@ -6073,6 +6073,7 @@ DWORD RunWorker() {
     log.Line(keep_logs ? "race_logs enabled=true" : "race_logs enabled=false");
     log.Line(crash_log_ok ? "crash_log enabled=true" : "crash_log enabled=false");
     if (!report_left.crash.empty()) log.Line("crash_last_time=true");
+    if (report_left.other) log.Line("crash_last_time=elsewhere kept=true");
   }
   const bool engine_logs = g_engine_logs.load(std::memory_order_relaxed);
   LogFile config_log;
