@@ -471,6 +471,9 @@ struct TrackGuideDecision {
   bool game_driven = false;
   // The game's for good, and not kept as a yardstick: a motorcycle.
   bool left_to_game = false;
+  bool two_wheels = false;
+  // How fast the game may ask that rider to go, with driveBikes.
+  race_ai::core::BikePlan bike;
   // On the course's trial line.
   bool trial_line = false;
   // The practice plan he is on, or -1.
@@ -857,9 +860,10 @@ class TrackGuideRuntime final {
     const bool mixed = !variants_.empty() && variants_.front().config.mixed_grid;
     const double now_sec = static_cast<double>(GetTickCount64()) * 0.001;
     if (two_wheels) found->two_wheels = true;
-    const bool left_to_game =
-        found->two_wheels && !players_car &&
-        !variants_[found->variant % variants_.size()].config.drive_bikes;
+    const bool left_to_game = found->two_wheels && !players_car;
+    const bool plans_bike =
+        left_to_game &&
+        variants_[found->variant % variants_.size()].config.drive_bikes;
     if (left_to_game) {
       game_driven = true;
     } else if (players_car) {
@@ -991,7 +995,7 @@ class TrackGuideRuntime final {
           canonical_vehicle != 0 ? canonical_vehicle : target,
           found->last_decision.s, static_cast<double>(qpc) / tsc_hz,
           found->formation_elapsed_sec < formation_sec_ + kFunFromSec,
-          !game_driven && tuning.skill_is_pace &&
+          (!game_driven || plans_bike) && tuning.skill_is_pace &&
               race_ai::core::FunModeCounts(policy_),
           options);
     }
@@ -1020,6 +1024,7 @@ class TrackGuideRuntime final {
     decision->active = true;
     decision->game_driven = game_driven;
     decision->left_to_game = left_to_game;
+    decision->two_wheels = found->two_wheels;
     decision->trial_line = trial_path_ != nullptr && line == trial_path_;
     decision->plan = plan;
     {
@@ -1081,6 +1086,20 @@ class TrackGuideRuntime final {
     decision->lane_offset_m = output.lane_offset_m;
     decision->observed_center_offset_m =
         output.lateral_error_m + line->SampleAt(output.s).n;
+    if (plans_bike) {
+      const race_ai::core::TrackGuideConfig& tuning =
+          variants_[found->variant % variants_.size()].config;
+      race_ai::core::BikeView view;
+      view.s = output.s;
+      view.speed_mps = input.speed_mps;
+      view.offset_m = decision->observed_center_offset_m;
+      view.lateral_mps = found->lateral_mps;
+      view.wrap_m = race_ai::core::WrapLengthM(*path_);
+      view.grip = output.wet_grip;
+      decision->bike = race_ai::core::PlanBike(
+          tuning.skill_is_pace ? policy_.skill : 1.0, fun_loss, view,
+          input.objects, input.object_count, tuning.bike);
+    }
     decision->traffic_speed_cap_mps = output.traffic_speed_cap_mps;
     decision->pace_boost_fraction = output.pace_boost_fraction;
     decision->pace_boost_max_mps = output.pace_boost_max_mps;
@@ -1635,6 +1654,8 @@ struct ModeAControlSnapshot {
   double car_grip = 1.0;
   std::uint32_t model = 0;
   bool game_driven = false;
+  bool two_wheels = false;
+  race_ai::core::BikePlan bike;
   bool trial_line = false;
   // The practice plan he is on, or -1.
   int plan = -1;
@@ -2068,6 +2089,8 @@ class ModeAControllerRuntime final {
       snapshot.car_grip = slot.decision.car_grip;
       snapshot.model = slot.decision.model;
       snapshot.game_driven = slot.decision.game_driven;
+      snapshot.two_wheels = slot.decision.two_wheels;
+      snapshot.bike = slot.decision.bike;
       snapshot.trial_line = slot.decision.trial_line;
       snapshot.plan = slot.decision.plan;
       snapshot.vehicle = slot.canonical;
@@ -3737,15 +3760,14 @@ struct RacerSeen {
 
 // The most this difficulty lets a driver of the game do where he is, or a
 // negative number.
-double EasedSpeed(const OriginalEntryState* state,
-                  const RacerSeen& seen) noexcept {
+double EasedSpeed(const OriginalEntryState* state, const RacerSeen& seen,
+                  double pace) noexcept {
   const std::uint32_t model = ReadCarModel(state->rbx);
   while (g_road_manners_lock.test_and_set(std::memory_order_acquire)) {
     _mm_pause();
   }
   const double limit = g_usual_pace.See(
-      state->rdi, model, seen.x, seen.y, seen.now_sec,
-      g_game_driver_pace.load(std::memory_order_relaxed));
+      state->rdi, model, seen.x, seen.y, seen.now_sec, pace);
   g_road_manners_lock.clear(std::memory_order_release);
   return limit;
 }
@@ -4224,6 +4246,7 @@ void __cdecl ObserveVehicleLimit(void*, void* target, void*,
 
   const double calm = g_calm_game_drivers.load(std::memory_order_relaxed);
   bool left_to_game = !g_track_guide.racing_here();
+  race_ai::core::BikePlan bike;
   RacerSeen seen;
   double road_limit = WatchRoad(original_state, qpc, &seen);
   if (!(calm > 0.0)) road_limit = -1.0;
@@ -4319,11 +4342,14 @@ void __cdecl ObserveVehicleLimit(void*, void* target, void*,
             native_a_y, native_b_x, native_b_y, qpc,
             static_cast<double>(g_tsc_hz.load(std::memory_order_relaxed)),
             player_known ? &player : nullptr, car_model, &track_decision,
-            ReadWheelCount(original_state->rbx) == 2u, forward_x, forward_y,
+            race_ai::core::IsMotorcycle(ReadWheelCount(original_state->rbx),
+                                        car_model),
+            forward_x, forward_y,
             g_physics_records.load(std::memory_order_relaxed)
                 ? ReadCarPhysics(original_state->rbx).reading.level()
                 : race_ai::core::PhysicsLevel::kUnknown)) {
       left_to_game = left_to_game || track_decision.left_to_game;
+      bike = track_decision.bike;
       const bool launching = g_mode_a_control.ObservePlan(
           target, original_state->rbx, world_x, world_y, world_z, forward_x,
           forward_y, forward_z, track_decision, qpc,
@@ -4415,11 +4441,16 @@ void __cdecl ObserveVehicleLimit(void*, void* target, void*,
   // Difficulty reaches them too, with or without a car ahead: a share of the
   // speed they usually do at this place.
   if (seen.opponent && left_to_game && !track_guided) {
-    const double eased = EasedSpeed(original_state, seen);
+    double pace = g_game_driver_pace.load(std::memory_order_relaxed);
+    if (bike.active) pace = std::min(pace, bike.share);
+    const double eased = EasedSpeed(original_state, seen, pace);
     if (eased >= 0.0 && std::isfinite(applied) && applied > eased) {
       applied = static_cast<float>(eased);
       g_game_drivers_eased.fetch_add(1, std::memory_order_relaxed);
     }
+  }
+  if (bike.active && !track_guided && std::isfinite(applied)) {
+    applied = static_cast<float>(race_ai::core::HeldForWreck(applied, bike));
   }
 
   // Cars we are not guiding otherwise keep the speed the game gave them: ordinary
@@ -7940,7 +7971,7 @@ DWORD RunWorker() {
             std::snprintf(line_name, sizeof(line_name), "%s",
                           snapshot.trial_line ? "trial" : "main");
           }
-          char line[1024];
+          char line[1152];
           std::snprintf(
               line, sizeof(line),
               "mode_a_control_snapshot qpc=%llu target=0x%llX physics=0x%llX "
@@ -7984,6 +8015,13 @@ DWORD RunWorker() {
               physics.idle_ms, physics.owned ? 1u : 0u, snapshot.straight_calm,
               snapshot.wet_grip, SpeedHelp::Read(snapshot.vehicle),
               snapshot.inside_shift_m);
+          if (snapshot.two_wheels) {
+            const std::size_t used = std::strlen(line);
+            std::snprintf(line + used, sizeof(line) - used,
+                          " bike=%s bike_share=%.3f bike_cap=%.1f",
+                          snapshot.bike.active ? "planned" : "game",
+                          snapshot.bike.share, snapshot.bike.cap_mps);
+          }
           if (mode_a_control_log_ok) mode_a_control_log.Line(line);
           if (report != nullptr) report->control.Line(line);
         }
