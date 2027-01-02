@@ -208,6 +208,23 @@ void Strange() {
   }
 }
 
+// The game shows something unknown while we hold first person. The mod stops for
+// good, and must not leave its request behind.
+void StrangeWhileAsking() {
+  auto game = std::make_unique<Game>();
+  probe::RaceCameraRuntime camera;
+  std::string error;
+  CHECK(camera.Bind(game->Address(0), &error));
+  camera.Want(core::RaceCamera::kCockpit);
+  game->Run(&camera, true, 30);
+  CHECK(game->Get(sites::kViewRequest) == 2);
+  game->Set(sites::kViewShown, 77);
+  game->Run(&camera, true, 1);
+  CHECK(!camera.works() && game->Get(sites::kViewRequest) == -1);
+  game->Run(&camera, true, 5);
+  CHECK(game->Get(sites::kViewRequest) == -1);
+}
+
 void Trace() {
   auto game = std::make_unique<Game>();
   probe::RaceCameraRuntime camera;
@@ -266,6 +283,7 @@ int main() {
   std::setvbuf(stdout, nullptr, _IONBF, 0);
   Race();
   Strange();
+  StrangeWhileAsking();
   Trace();
   std::printf(failures == 0 ? "race camera in Windows: all passed\n"
                             : "race camera in Windows: %d failed\n",

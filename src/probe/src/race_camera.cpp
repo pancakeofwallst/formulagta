@@ -252,6 +252,12 @@ void RaceCameraRuntime::Step(const core::PlayerVehicleTracker& player) noexcept 
   if (!Copy(view + hook_sites::kViewShown, &shown, sizeof(shown)) ||
       !Copy(view + hook_sites::kViewRequest, &request, sizeof(request)) ||
       !SaneMode(shown) || !SaneMode(request)) {
+    // From here on nobody looks after the view any more. Without this a request
+    // of ours would stay and hold first person until the game is restarted.
+    if (keeper_.asking()) {
+      Swap(view + hook_sites::kViewRequest, core::kViewFirst,
+           core::kViewNobody);
+    }
     Fail("view_fields");
     return;
   }
