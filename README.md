@@ -132,8 +132,11 @@ and count at once, even in the middle of a race.
 | **Better Drivers** | On: the mod drives your opponents. Off: the game does, as if the mod's drivers were not there. |
 | **Verstappen mode** | See below. Needs catch-up to be disabled. |
 | **Fun mode** | Drivers ahead of you ease off until you catch them. [See below](#fun-mode). Off unless you switch it on. |
+| **Slipstream** | A try-out of the game's own slipstream, which it normally leaves off. Counts for you, your opponents and traffic alike, during races only. Off unless you switch it on. |
 | **Difficulty** | How quick your opponents are. See the next table. |
 | **Fine-tune** | Two sliders. *Pace* is the difficulty in small steps. *Aggression* is how closely they race you; it does not make them faster. |
+| **Race camera** | *Cockpit* shows your races through your driver's eyes, with the game's own first-person view. Off unless you choose it. The row is missing when the mod does not recognise that part of your game. |
+| **Race setup** | A wet road for your next race, without rain. It counts for one race and is off at every start of the game. |
 | **Record for a problem report** | Off unless you switch it on. See [Something wrong?](#something-wrong) |
 
 | Difficulty | A lap takes about |
