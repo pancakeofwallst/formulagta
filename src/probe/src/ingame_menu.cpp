@@ -11,6 +11,8 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <thread>
+#include <utility>
 
 namespace {
 
@@ -57,169 +59,6 @@ bool Ours(HWND window) {
   return process == GetCurrentProcessId();
 }
 
-// The game hears the keyboard even while this screen is in front, so Esc would
-// open its menu too. While the screen is open the few keys it uses are kept for
-// it; all others, the driving keys among them, go on to the game. In CNF 2.0's
-// full-game build the launcher also observes F12, and a hidden menu's press
-// could make the game react and leave the menu briefly unresponsive. 1.1.1-rc.1
-// installs the hook for the lifetime of the screen and consumes F12 from
-// startup, before CNF or the game sees it. Each press is queued in the hook
-// itself. This was tested and confirmed in the full game with Scarlett
-// Doppler's cnf-loader for CNF 2.0.
-class KeptKeys {
- public:
-  struct Press {
-    int code;
-    bool repeated;
-  };
-
-  static constexpr std::array<int, 9> kCodes{
-      VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, 'R', VK_ESCAPE, VK_BACK,
-      VK_F12};
-
-  // Installs the listener without taking any key. Called once as the screen
-  // starts, so even the first F12 belongs to the menu.
-  bool Listen(HMODULE module) {
-    pending_toggle_.store(false, std::memory_order_relaxed);
-    if (hook_ != nullptr) return true;
-    for (std::size_t i = 0; i < kCodes.size(); ++i) {
-      early_[i] = (GetAsyncKeyState(kCodes[i]) & 0x8000) != 0;
-    }
-    hook_ = SetWindowsHookExW(WH_KEYBOARD_LL, &KeptKeys::Proc, module, 0);
-    return hook_ != nullptr;
-  }
-
-  // Called on the thread that also runs the screen's messages when it opens.
-  bool Hold(HMODULE module) {
-    pending_toggle_.store(false, std::memory_order_relaxed);
-    letting_go_ = false;
-    head_.store(0, std::memory_order_relaxed);
-    tail_.store(0, std::memory_order_relaxed);
-    for (std::size_t i = 0; i < kCodes.size(); ++i) {
-      // Preserve F12 captured on the way in. Its repeats and release must stay
-      // paired with that press or holding F12 can become another fresh toggle.
-      early_[i] = down_[i] ||
-                  (GetAsyncKeyState(kCodes[i]) & 0x8000) != 0;
-    }
-    return Listen(module);
-  }
-  // Takes no more keys. The one that closed the screen is still kept until it
-  // is let go, or the game would hear the end of it.
-  void LetGo() { letting_go_ = true; }
-  // Keep the hook between uses. Reinstalling a global hook for every opening
-  // is needless, and some launchers gate hook registration differently after
-  // the first one. While hidden Proc consumes only F12 and passes every other
-  // key through; only the final teardown removes the hook.
-  void Finish(bool now) {
-    if (hook_ == nullptr || !now) return;
-    UnhookWindowsHookEx(hook_);
-    hook_ = nullptr;
-    taken_.fill(false);
-  }
-
-  [[nodiscard]] bool installed() const noexcept { return hook_ != nullptr; }
-
-  // F12 pressed while the screen is hidden. The hook consumes that press so
-  // neither the game nor the launcher also acts on the settings key.
-  bool TakeToggle() noexcept {
-    return pending_toggle_.exchange(false, std::memory_order_acq_rel);
-  }
-
-  // The screen's own window receives these when Windows would not install the
-  // hook (for example because another program has exhausted its hook quota).
-  // That path cannot keep the game from seeing the keys, but the menu remains
-  // usable and, above all, closable.
-  bool WindowKey(int code, bool repeated) {
-    if (hook_ != nullptr || Shortcut()) return false;
-    for (const int kept : kCodes) {
-      if (kept != code) continue;
-      Push(code, repeated);
-      return true;
-    }
-    return false;
-  }
-
-  // The next press in the order Windows delivered it. Only the screen thread
-  // takes from the queue.
-  bool Take(Press* press) {
-    const std::uint32_t head = head_.load(std::memory_order_relaxed);
-    if (head == tail_.load(std::memory_order_acquire)) return false;
-    *press = presses_[head & (kQueued - 1)];
-    head_.store(head + 1, std::memory_order_release);
-    return true;
-  }
-
- private:
-  static constexpr std::uint32_t kQueued = 64;
-
-  static void Push(int code, bool repeated) {
-    const std::uint32_t tail = tail_.load(std::memory_order_relaxed);
-    const std::uint32_t head = head_.load(std::memory_order_acquire);
-    // The screen drains on every wake-up. A full queue can only be a burst
-    // longer than that from keyboard repeat; the latest state is still shown,
-    // and a fresh press is more useful than an old repeat.
-    if (tail - head == kQueued) {
-      if (repeated) return;
-      head_.store(head + 1, std::memory_order_release);
-    }
-    presses_[tail & (kQueued - 1)] = Press{code, repeated};
-    tail_.store(tail + 1, std::memory_order_release);
-  }
-
-  static LRESULT CALLBACK Proc(int code, WPARAM what, LPARAM param) {
-    if (code == HC_ACTION) {
-      const auto* key = reinterpret_cast<const KBDLLHOOKSTRUCT*>(param);
-      for (std::size_t i = 0; i < kCodes.size(); ++i) {
-        if (static_cast<DWORD>(kCodes[i]) != key->vkCode) continue;
-        const bool press = what == WM_KEYDOWN || what == WM_SYSKEYDOWN;
-        if (press) {
-          const bool repeated = taken_[i] && down_[i];
-          if (letting_go_) {
-            // Suppress repeats of the key that just closed the screen.
-            if (taken_[i]) return 1;
-            if (kCodes[i] != VK_F12) break;
-            if (early_[i] || Shortcut() || !Ours(GetForegroundWindow())) break;
-            down_[i] = taken_[i] = true;
-            pending_toggle_.store(true, std::memory_order_release);
-            return 1;
-          }
-          // With Alt, Ctrl or the Windows key it is a shortcut, not for here.
-          if (!taken_[i]) {
-            if (early_[i] || Shortcut() || !Ours(GetForegroundWindow())) {
-              break;
-            }
-            down_[i] = taken_[i] = true;
-          }
-          Push(kCodes[i], repeated);
-          return 1;
-        }
-        // A key pressed before the screen opened is let go in the game.
-        early_[i] = false;
-        if (!taken_[i]) break;
-        down_[i] = taken_[i] = false;
-        return 1;
-      }
-    }
-    return CallNextHookEx(nullptr, code, what, param);
-  }
-  static bool Shortcut() {
-    for (const int code : {VK_MENU, VK_CONTROL, VK_LWIN, VK_RWIN}) {
-      if ((GetAsyncKeyState(code) & 0x8000) != 0) return true;
-    }
-    return false;
-  }
-
-  static inline HHOOK hook_ = nullptr;
-  static inline bool letting_go_ = true;
-  static inline std::array<bool, 9> early_{};
-  static inline std::array<bool, 9> down_{};
-  static inline std::array<bool, 9> taken_{};
-  static inline std::array<Press, kQueued> presses_{};
-  static inline std::atomic<std::uint32_t> head_{0};
-  static inline std::atomic<std::uint32_t> tail_{0};
-  static inline std::atomic<bool> pending_toggle_{false};
-};
-
 // One key of the screen: pressed now, or held long enough to repeat.
 class Key {
  public:
@@ -255,6 +94,274 @@ class Key {
   bool was_down_ = false;
   bool ignore_ = false;
   std::uint64_t next_repeat_ = 0;
+};
+
+// The game hears the keyboard even while this screen is in front, so Esc would
+// open its menu too. While the screen is open the few keys it uses are kept for
+// it; all others, the driving keys among them, go on to the game. In CNF 2.0's
+// full-game build the launcher also observes F12, and a hidden menu's press
+// could make the game react and leave the menu briefly unresponsive. 1.1.1-rc.1
+// installs the hook for the lifetime of the screen and consumes F12 from
+// startup, before CNF or the game sees it. Each press is queued in the hook
+// itself. This was tested and confirmed in the full game with Scarlett
+// Doppler's cnf-loader for CNF 2.0.
+//
+// Every key press on the PC waits for the hook, and Windows drops one that
+// takes too long, without a word. So it has a thread to itself that does
+// nothing else: drawing and saving, which can take their time, are for the
+// screen's thread. That one also looks at the keys, and when it sees a press
+// that the hook has not heard of, it takes the press itself and has the hook
+// put in again.
+class KeptKeys {
+ public:
+  struct Press {
+    int code;
+    bool repeated;
+  };
+
+  static constexpr std::array<int, 9> kCodes{
+      VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RETURN, 'R', VK_ESCAPE, VK_BACK,
+      VK_F12};
+  static constexpr std::size_t kF12 = 8;
+
+  KeptKeys() = default;
+  KeptKeys(const KeptKeys&) = delete;
+  KeptKeys& operator=(const KeptKeys&) = delete;
+  ~KeptKeys() { Finish(); }
+
+  // Starts listening without taking any key but F12. Called once as the screen
+  // starts, so even the first F12 belongs to the menu. `screen` is woken by
+  // each press that is kept for it.
+  void Listen(HMODULE module, HWND screen) {
+    if (thread_.joinable()) return;
+    screen_.store(screen, std::memory_order_release);
+    const HANDLE up = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (up == nullptr) return;
+    try {
+      thread_ = std::thread([this, module, up] {
+        thread_id_ = GetCurrentThreadId();
+        Main(module, up);
+      });
+      WaitForSingleObject(up, INFINITE);
+    } catch (...) {
+      // Then the keys are only looked at.
+    }
+    CloseHandle(up);
+  }
+
+  // The screen opens. A key that is down already belongs to the game.
+  void Hold() {
+    const auto now_down = Down();
+    {
+      const Writing lock(&lock_);
+      toggle_ = false;
+      letting_go_ = false;
+      head_ = tail_ = 0;
+      for (std::size_t i = 0; i < kCodes.size(); ++i) {
+        // Preserve F12 captured on the way in. Its repeats and release must
+        // stay paired with that press or holding F12 can become another fresh
+        // toggle.
+        early_[i] = taken_[i] || now_down[i];
+      }
+    }
+    for (Key& key : looked_at_) key.Ignore();
+    if (!installed()) PutIn();
+  }
+  // Takes no more keys. The one that closed the screen is still kept until it
+  // is let go, or the game would hear the end of it.
+  void LetGo() {
+    const Writing lock(&lock_);
+    letting_go_ = true;
+    for (Key& key : looked_at_) key.Ignore();
+  }
+  // Keep the hook between uses. Reinstalling a global hook for every opening
+  // is needless, and some launchers gate hook registration differently after
+  // the first one. While hidden Proc consumes only F12 and passes every other
+  // key through; only the final teardown removes the hook.
+  void Finish() {
+    if (!thread_.joinable()) return;
+    PostThreadMessageW(thread_id_, WM_QUIT, 0, 0);
+    thread_.join();
+    const Writing lock(&lock_);
+    taken_.fill(false);
+  }
+
+  [[nodiscard]] static bool installed() noexcept {
+    return installed_.load(std::memory_order_acquire);
+  }
+  // How often a press went past the hook, so that it was put in again.
+  [[nodiscard]] std::uint32_t lost() const noexcept { return lost_; }
+
+  // F12 pressed while the screen is hidden. The hook consumes that press so
+  // neither the game nor the launcher also acts on the settings key.
+  bool TakeToggle() {
+    const Writing lock(&lock_);
+    return std::exchange(toggle_, false);
+  }
+
+  // Looks at the keys as well, those of the open screen or F12 alone, and deals
+  // with presses that the hook did not hear of. Those that it keeps should not
+  // show here at all. Without a hook this is all there is. It cannot keep the
+  // keys from the game, but the screen remains usable and can be closed.
+  void Look(bool open, bool here, std::uint64_t now) {
+    const std::uint64_t before = std::exchange(looked_, now);
+    bool missed = false;
+    for (std::size_t i = open ? 0 : kF12; i < kCodes.size(); ++i) {
+      if (!looked_at_[i].Hit(now) || !here || Shortcut()) continue;
+      const Writing lock(&lock_);
+      // The hook may know of this one: it hears of each before it shows here,
+      // and other programs' hooks can hold it up in between.
+      if (told_[i] + kHeldUpMs >= before) continue;
+      missed = true;
+      if (open) {
+        Push(kCodes[i], false);
+      } else {
+        toggle_ = true;
+      }
+    }
+    if (!missed || !installed()) return;
+    ++lost_;
+    PutIn();
+  }
+
+  // The next press in the order Windows delivered it. Only the screen thread
+  // takes from the queue.
+  bool Take(Press* press) {
+    const Writing lock(&lock_);
+    if (head_ == tail_) return false;
+    *press = presses_[head_++ % kQueued];
+    return true;
+  }
+
+ private:
+  static constexpr std::uint32_t kQueued = 64;
+  static constexpr std::uint64_t kHeldUpMs = 1000;
+  static constexpr UINT kPutIn = WM_APP + 1;
+
+  static std::array<bool, 9> Down() {
+    std::array<bool, 9> down{};
+    for (std::size_t i = 0; i < kCodes.size(); ++i) {
+      down[i] = (GetAsyncKeyState(kCodes[i]) & 0x8000) != 0;
+    }
+    return down;
+  }
+
+  void PutIn() {
+    if (thread_.joinable()) PostThreadMessageW(thread_id_, kPutIn, 0, 0);
+  }
+
+  // The hook's own thread. Windows calls Proc on it while it waits here.
+  static void Main(HMODULE module, HANDLE up) noexcept {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+    MSG message;
+    // Only after this can the thread be sent a message.
+    PeekMessageW(&message, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
+    HHOOK hook = nullptr;
+    Install(module, &hook);
+    SetEvent(up);
+    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
+      if (message.message == kPutIn) Install(module, &hook);
+    }
+    if (hook != nullptr) UnhookWindowsHookEx(hook);
+    installed_.store(false, std::memory_order_release);
+  }
+  static void Install(HMODULE module, HHOOK* hook) noexcept {
+    const auto now_down = Down();
+    {
+      const Writing lock(&lock_);
+      // What the last one had taken is over, and it will hear no end of it.
+      early_ = now_down;
+      taken_.fill(false);
+    }
+    const HHOOK next =
+        SetWindowsHookExW(WH_KEYBOARD_LL, &KeptKeys::Proc, module, 0);
+    if (next == nullptr) return;
+    if (*hook != nullptr) UnhookWindowsHookEx(*hook);
+    *hook = next;
+    installed_.store(true, std::memory_order_release);
+  }
+
+  // Under the lock, like everything that both threads use.
+  static void Push(int code, bool repeated) noexcept {
+    // The screen drains on every wake-up. A full queue can only be a burst
+    // longer than that from keyboard repeat; the latest state is still shown,
+    // and a fresh press is more useful than an old repeat.
+    if (tail_ - head_ == kQueued) {
+      if (repeated) return;
+      ++head_;
+    }
+    presses_[tail_++ % kQueued] = Press{code, repeated};
+  }
+
+  static LRESULT CALLBACK Proc(int code, WPARAM what, LPARAM param) {
+    if (code == HC_ACTION &&
+        Keeps(what, *reinterpret_cast<const KBDLLHOOKSTRUCT*>(param))) {
+      PostMessageW(screen_.load(std::memory_order_acquire), WM_NULL, 0, 0);
+      return 1;
+    }
+    return CallNextHookEx(nullptr, code, what, param);
+  }
+  static bool Keeps(WPARAM what, const KBDLLHOOKSTRUCT& key) noexcept {
+    for (std::size_t i = 0; i < kCodes.size(); ++i) {
+      if (static_cast<DWORD>(kCodes[i]) != key.vkCode) continue;
+      const Writing lock(&lock_);
+      if (what != WM_KEYDOWN && what != WM_SYSKEYDOWN) {
+        // A key pressed before the screen opened is let go in the game.
+        early_[i] = false;
+        if (!taken_[i]) return false;
+        taken_[i] = false;
+        told_[i] = 0;  // Over, so if the key shows again that is a new press.
+        return true;
+      }
+      told_[i] = GetTickCount64();
+      if (taken_[i]) {
+        // While letting go they are those of the key that closed the screen.
+        if (!letting_go_) Push(kCodes[i], true);
+        return true;
+      }
+      // With Alt, Ctrl or the Windows key it is a shortcut, not for here.
+      if ((letting_go_ && i != kF12) || early_[i] || Shortcut() ||
+          !Ours(GetForegroundWindow())) {
+        return false;
+      }
+      taken_[i] = true;
+      if (letting_go_) {
+        toggle_ = true;
+      } else {
+        Push(kCodes[i], false);
+      }
+      return true;
+    }
+    return false;
+  }
+  static bool Shortcut() noexcept {
+    for (const int code : {VK_MENU, VK_CONTROL, VK_LWIN, VK_RWIN}) {
+      if ((GetAsyncKeyState(code) & 0x8000) != 0) return true;
+    }
+    return false;
+  }
+
+  static inline std::atomic<bool> installed_{false};
+  static inline std::atomic<HWND> screen_{nullptr};
+  static inline SRWLOCK lock_{};
+  static inline bool letting_go_ = true;
+  static inline bool toggle_ = false;
+  static inline std::array<bool, 9> early_{};
+  static inline std::array<bool, 9> taken_{};
+  static inline std::array<std::uint64_t, 9> told_{};
+  static inline std::array<Press, kQueued> presses_{};
+  static inline std::uint32_t head_ = 0;
+  static inline std::uint32_t tail_ = 0;
+
+  // Of the screen's thread alone.
+  std::thread thread_;
+  DWORD thread_id_ = 0;
+  std::uint64_t looked_ = 0;
+  std::uint32_t lost_ = 0;
+  std::array<Key, 9> looked_at_{
+      Key(VK_UP, true),      Key(VK_DOWN, true),   Key(VK_LEFT, true),
+      Key(VK_RIGHT, true),   Key(VK_RETURN, false), Key('R', false),
+      Key(VK_ESCAPE, false), Key(VK_BACK, false),  Key(VK_F12, false)};
 };
 
 bool BoundAction(int code, Action* action) {
@@ -299,6 +406,8 @@ struct IngameMenuRuntime::Window {
   Screen screen;
   bool dirty = false;
   bool dragging = false;
+  bool unsaved = false;
+  std::uint64_t changed_at = 0;
   std::uint64_t focus_until = 0;
   std::uint64_t report_seen = 0;
   KeptKeys keys;
@@ -314,7 +423,7 @@ struct IngameMenuRuntime::Window {
   ~Window() {
     if (handle == nullptr) return;
     Close();
-    keys.Finish(true);
+    keys.Finish();
     DestroyWindow(handle);
     // Only then the sound and the browser, which can take their time to end.
   }
@@ -356,14 +465,6 @@ struct IngameMenuRuntime::Window {
         return 0;
       }
       switch (message) {
-        case WM_KEYDOWN:
-        case WM_SYSKEYDOWN:
-          // Only used when the low-level hook could not be installed.
-          if (self->keys.WindowKey(static_cast<int>(wide),
-                                   (param & (1LL << 30)) != 0)) {
-            return 0;
-          }
-          break;
         case WM_CLOSE:
           self->Dismiss();
           return 0;
@@ -382,6 +483,7 @@ struct IngameMenuRuntime::Window {
         case WM_LBUTTONUP:
           self->dragging = false;
           ReleaseCapture();
+          self->Save();
           return 0;
         default:
           break;
@@ -456,8 +558,7 @@ struct IngameMenuRuntime::Window {
   bool Appear() {
     if (!Show()) return false;
     owner->open_.store(true, std::memory_order_release);
-    owner->hook_installed_.store(keys.Hold(owner->module_),
-                                 std::memory_order_release);
+    keys.Hold();
     // For the mouse, which the game holds while it is in front.
     SetForegroundWindow(handle);
     focus_until = GetTickCount64() + 500;
@@ -481,6 +582,11 @@ struct IngameMenuRuntime::Window {
     focus_until = 0;
     if (GetCapture() == handle) ReleaseCapture();
     dragging = false;
+    try {
+      Save();
+    } catch (...) {
+      // Also on the way out because there is no memory: it stays as it was.
+    }
     const bool give_back = GetForegroundWindow() == handle;
     ShowWindow(handle, SW_HIDE);
     if (give_back && IsWindow(game)) SetForegroundWindow(game);
@@ -599,13 +705,26 @@ struct IngameMenuRuntime::Window {
         next.native_catchup_disabled == now.native_catchup_disabled) {
       return;
     }
-    screen.status_is_error = !owner->SaveState(next);
+    screen.state = next;
+    unsaved = true;
+    changed_at = GetTickCount64();
+    // A slider that is being drawn along changes with every move of the mouse,
+    // and each save waits for the disk.
+    if (!dragging) Save();
+  }
+
+  // Writes down what was changed. Applying it is up to WorkerMain.
+  void Save() {
+    if (!std::exchange(unsaved, false)) return;
+    const race_ai::core::LiveMenuConfig old = owner->Snapshot();
+    dirty = true;
+    screen.status_is_error = !owner->SaveState(screen.state);
     if (screen.status_is_error) {
+      screen.state = old;
       screen.status = "Could not save. The old settings still apply.";
     } else {
-      const bool was = now.enabled && now.extra_speed;
-      const bool is = next.enabled && next.extra_speed;
-      screen.state = next;
+      const bool was = old.enabled && old.extra_speed;
+      const bool is = screen.state.enabled && screen.state.extra_speed;
       screen.status = "Saved.";
       if (is && !was) {
         const std::wstring settings = owner->StoragePath();
@@ -814,10 +933,9 @@ void IngameMenuRuntime::ThreadMain() {
     Window window;
     window.owner = this;
     if (window.Create(module_)) {
-      hook_installed_.store(window.keys.Listen(module_),
-                            std::memory_order_release);
+      window.keys.Listen(module_, window.handle);
+      hook_installed_.store(window.keys.installed(), std::memory_order_release);
       ready_.store(true, std::memory_order_release);
-      Key toggle(VK_F12, false);
       std::uint64_t away_since = 0;
       HWND in_front = nullptr;
       std::uint64_t in_front_since = 0;
@@ -837,13 +955,12 @@ void IngameMenuRuntime::ThreadMain() {
           in_front = front;
           in_front_since = now;
         }
+        window.keys.Look(open(), here, now);
+        hook_installed_.store(window.keys.installed(),
+                              std::memory_order_release);
+        hook_lost_.store(window.keys.lost(), std::memory_order_release);
         if (!open()) {
-          // With the hook present F12 is an event from it. Polling remains only
-          // as the fallback when Windows would not install the hook.
-          const bool toggled =
-              window.keys.installed()
-                  ? (window.keys.TakeToggle() && here)
-                  : (toggle.Hit(now) && here);
+          const bool toggled = window.keys.TakeToggle() && here;
           const bool elsewhere = here && front != window.handle;
           bool ask = false;
           if (elsewhere && !toggled &&
@@ -870,7 +987,6 @@ void IngameMenuRuntime::ThreadMain() {
         if (!window.ReadArea(&area) ||
             (away_since != 0 && now - away_since > 400)) {
           window.Close();
-          toggle.Ignore();  // A key still held as it goes must not open it again.
           continue;
         }
         if (here) {
@@ -895,13 +1011,14 @@ void IngameMenuRuntime::ThreadMain() {
           }
           if (closing) {
             window.Dismiss();
-            toggle.Ignore();
             continue;
           }
-          if (!open()) {
-            toggle.Ignore();
-            continue;
-          }
+          if (!open()) continue;
+        }
+        // The window hears nothing of it when the button is let go elsewhere.
+        if (window.unsaved && now > window.changed_at + 300 &&
+            (GetAsyncKeyState(VK_LBUTTON) & 0x8000) == 0) {
+          window.Save();
         }
         window.TellOpened();
         window.TellOff();

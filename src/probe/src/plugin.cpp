@@ -6683,6 +6683,7 @@ DWORD RunWorker() {
   bool overlay_script_running_logged = false;
   bool overlay_lost_logged = false;
   bool overlay_open_last = false;
+  std::uint32_t key_hook_lost_last = 0;
   while (!StopRequested(stop_path)) {
     race_ai::crash::StayFirst();
     const bool deep_requested =
@@ -6887,6 +6888,12 @@ DWORD RunWorker() {
         overlay_open_last = overlay_open;
         log.Line(overlay_open ? "live_menu_overlay_open=true"
                               : "live_menu_overlay_open=false");
+      }
+      if (const std::uint32_t lost = g_ingame_menu.hook_lost();
+          lost != key_hook_lost_last) {
+        key_hook_lost_last = lost;
+        log.Line(("settings_key_hook put_in_again=" + std::to_string(lost))
+                     .c_str());
       }
     }
     if (game_base == 0 && loop_now >= next_scan) {
