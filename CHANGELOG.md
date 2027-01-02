@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- After a crash in which the mod's code was not running, no empty `race_ai/reports/recording` folder stays behind. Empty ones
+  from earlier versions go at the next start.
+- With the long logs on, the mod no longer reads past the end of what a function of the game gave back.
+
 ## 1.1.2
 
 Fixes for 1.1.1, for game build 1.0.2.1.

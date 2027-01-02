@@ -30,7 +30,8 @@ bool ReadPeEvidence(const std::uint8_t* header, std::size_t header_size,
     return false;
   }
   const std::size_t pe = U32(header + 0x3c);
-  if (!InRange(pe, 24, header_size) || U32(header + pe) != 0x00004550 ||
+  // The signature, the file header and the first two bytes of what follows.
+  if (!InRange(pe, 26, header_size) || U32(header + pe) != 0x00004550 ||
       U16(header + pe + 24) != 0x20b) {
     return false;
   }
