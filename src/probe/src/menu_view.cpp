@@ -60,6 +60,10 @@ constexpr RowInfo kRows[kRowCount] = {
     {"Record for a problem report", Kind::kReport, 46.0f},
 };
 
+// For %g, which then leaves out a decimal that is zero. A step of the slider is
+// seldom a whole percent of a lap.
+double OneDecimal(double value) { return std::round(value * 10.0) / 10.0; }
+
 double Round2(double value) { return std::round(value * 100.0) / 100.0; }
 
 double SliderValue(int row, const core::LiveMenuConfig& state) {
@@ -127,9 +131,9 @@ RowText DescribeRow(int row, const core::LiveMenuConfig& state, bool recording) 
                 "They earn it: nothing about their cars is changed."};
       }
       std::snprintf(text, sizeof(text),
-                    "Opponents take about %.0f%% longer for a lap: %.1f s on a "
+                    "Opponents take about %g%% longer for a lap: %.1f s on a "
                     "90 s lap.",
-                    loss * 100.0, loss * 90.0);
+                    OneDecimal(loss * 100.0), loss * 90.0);
       return {text, "They brake earlier and corner slower, just as cleanly."};
     case kRowTweaks:
       return {"Two sliders for those who want it exactly their way:",
@@ -159,7 +163,8 @@ std::string PaceText(const core::LiveMenuConfig& state) {
   const double loss = core::LapLossForSkill(state.skill);
   if (loss < 0.005) return "Full";
   char text[40];
-  std::snprintf(text, sizeof(text), "Laps %.0f%% longer", loss * 100.0);
+  std::snprintf(text, sizeof(text), "Laps %g%% longer",
+                OneDecimal(loss * 100.0));
   return text;
 }
 
