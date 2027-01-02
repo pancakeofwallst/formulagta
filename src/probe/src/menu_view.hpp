@@ -37,6 +37,8 @@ struct SetupPage {
   int selected = 0;
   core::RaceSetup setup{};
   core::SetupPhase phase = core::SetupPhase::kOff;
+  // What this version can do. The rest has no row.
+  core::SetupParts parts{};
   std::string status;
   bool status_is_error = false;
 };

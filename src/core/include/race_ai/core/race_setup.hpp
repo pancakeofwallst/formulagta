@@ -1,6 +1,7 @@
 #pragma once
 
 #include "race_ai/core/course_table.hpp"
+#include "race_ai/core/race_session.hpp"
 
 #include <filesystem>
 #include <mutex>
@@ -36,7 +37,7 @@ inline constexpr int kFewestSetupCars = 4;
 inline constexpr int kMostSetupCars = 16;
 
 // Which parts this version can really do. The others are kept in the file but
-// neither offered nor applied.
+// neither shown nor applied.
 //
 // Length: the changed function works (course_table.hpp), but nothing here finds the
 // running game's copy of it or writes there, and it is open what the game does with
@@ -46,9 +47,16 @@ inline constexpr bool kLapsReady = false;
 inline constexpr bool kCarsReady = false;
 // Road: the game's own setting for it (kWetnessOverrideRva).
 inline constexpr bool kRoadReady = true;
+struct SetupParts {
+  bool laps = kLapsReady;
+  bool cars = kCarsReady;
+  bool road = kRoadReady;
+};
 // Only what this version can do.
-[[nodiscard]] RaceSetup Possible(const RaceSetup& setup);
-[[nodiscard]] bool ChangesAnything(const RaceSetup& setup);
+[[nodiscard]] RaceSetup Possible(const RaceSetup& setup,
+                                 const SetupParts& parts = {});
+[[nodiscard]] bool ChangesAnything(const RaceSetup& setup,
+                                   const SetupParts& parts = {});
 
 // How wet the game is to take the road for, 0 to 1, or nothing.
 [[nodiscard]] std::optional<float> RoadWetnessFor(RoadChoice road);
@@ -65,6 +73,22 @@ inline constexpr bool kRoadReady = true;
 // race_setup.json. Whether the setup is on is not in there.
 [[nodiscard]] std::string SerializeRaceSetup(const RaceSetup& setup);
 [[nodiscard]] std::optional<RaceSetup> ParseRaceSetup(std::string_view text);
+
+// What of a race is needed to know it again when it is started over.
+struct RaceStart {
+  std::vector<RacerSample> grid;
+  std::vector<Vec3> checkpoints;
+  bool finish_seen = false;
+};
+[[nodiscard]] RaceStart StartOf(const RaceRecord& race);
+// Whether `next` is the race `before` started over: that one never got as far as
+// its finish, and the same kinds of cars stand in places of the same grid. Anything
+// doubtful counts as another race.
+[[nodiscard]] bool StartedOver(const RaceStart& before, const RaceRecord& next);
+// Courses can share their start. True once this race announced a checkpoint that
+// `before` did not have although it had got as far.
+[[nodiscard]] bool LeftTheCourseOf(const RaceStart& before,
+                                   const RaceRecord& race);
 
 enum class SetupPhase {
   kOff,
@@ -93,8 +117,9 @@ class RaceSetupDesk {
   [[nodiscard]] SetupPhase phase() const;
 
   // Called regularly by the mod. `racing` says that racing cars were seen in the
-  // last seconds, `race` when the latest race began, which tells races apart.
-  void Poll(bool racing, double race, double now);
+  // last seconds, `race` is the latest one, or null before the first. A race that is
+  // started over keeps its setup.
+  void Poll(bool racing, const RaceRecord* race, double now);
   // What the road has to be right now. Nothing between races and while paused.
   [[nodiscard]] std::optional<float> RoadWanted() const;
 
@@ -108,6 +133,9 @@ class RaceSetupDesk {
   // Waiting: the race that was the latest when it was switched on. Racing: its own.
   double race_ = kNoRace;
   double last_racing_ = 0.0;
+  // The race it counts for, and that race before it was started over.
+  RaceStart start_;
+  std::optional<RaceStart> started_over_;
 };
 
 // Changes one of the game's numbers for a while and puts back what was there. It

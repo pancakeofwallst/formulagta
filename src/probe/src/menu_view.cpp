@@ -292,7 +292,7 @@ core::LiveMenuConfig Apply(Screen* screen, Action action,
       if (enter) next = defaults;
       break;
     case Kind::kPage:
-      if (enter || direction > 0) screen->setup.open = true;
+      if (enter || direction > 0) OpenSetup(&screen->setup);
       break;
     case Kind::kReport:
       screen->recording = enter ? !screen->recording : direction > 0;

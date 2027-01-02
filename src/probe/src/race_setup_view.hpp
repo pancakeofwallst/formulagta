@@ -26,12 +26,18 @@ struct SetupWish {
   bool close = false;
 };
 
+// Opens the page on its first row.
+void OpenSetup(SetupPage* page);
 [[nodiscard]] SetupWish SetupPress(SetupPage* page, Action action);
 [[nodiscard]] SetupWish SetupClick(SetupPage* page, float x, float y);
+// A row this version has nothing for is not there.
+[[nodiscard]] bool SetupRowShown(const SetupPage& page, int row);
+// Whether a row does anything now. The others are grey.
 [[nodiscard]] bool SetupRowWorks(const SetupPage& page, int row);
-[[nodiscard]] float SetupPanelHeight();
+[[nodiscard]] float SetupRowTop(const SetupPage& page, int row);
+[[nodiscard]] float SetupPanelHeight(const SetupPage& page);
 // The row at this place, or -1.
-[[nodiscard]] int SetupRowAt(float x, float y);
+[[nodiscard]] int SetupRowAt(const SetupPage& page, float x, float y);
 void DrawSetup(const SetupPage& page, bool off, const char* version,
                Canvas* canvas);
 // A few words for the row that opens the page.

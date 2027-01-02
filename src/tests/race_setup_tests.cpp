@@ -356,62 +356,193 @@ void Storage() {
   std::filesystem::remove_all(folder);
 }
 
+// A race nobody saw anything of but when it began.
+const RaceRecord* At(double start) {
+  static RaceRecord race;
+  race = RaceRecord{};
+  race.start_t = start;
+  return &race;
+}
+
 void WhenItCounts() {
   const auto file = Temporary("race_setup.json");
   std::filesystem::remove(file);
   RaceSetupDesk desk;
   (void)desk.Load(file);
-  constexpr double kNone = RaceSetupDesk::kNoRace;
   const RaceSetup wet{0, 0, RoadChoice::kWet};
   desk.Switch(true);
   CHECK(desk.phase() == SetupPhase::kOff);  // Nothing to do.
   CHECK(desk.Save(wet));
-  desk.Poll(true, 50.0, 60.0);
+  desk.Poll(true, At(50.0), 60.0);
   CHECK(!desk.RoadWanted());  // Set, but not on.
 
   // Switched on in the middle of a race: that one stays as it is.
   desk.Switch(true);
-  desk.Poll(true, 50.0, 61.0);
+  desk.Poll(true, At(50.0), 61.0);
   CHECK(desk.phase() == SetupPhase::kWaiting && !desk.RoadWanted());
-  desk.Poll(false, 50.0, 200.0);
+  desk.Poll(false, At(50.0), 200.0);
   // The cars of the next race are there before it is known as another one.
-  desk.Poll(true, 50.0, 300.0);
+  desk.Poll(true, At(50.0), 300.0);
   CHECK(!desk.RoadWanted());
-  desk.Poll(true, 299.0, 301.0);
+  desk.Poll(true, At(299.0), 301.0);
   CHECK(desk.phase() == SetupPhase::kRacing && desk.RoadWanted() == 1.0f);
   // Changed while it is on.
   CHECK(desk.Save({0, 0, RoadChoice::kDamp}) && desk.RoadWanted() == 0.5f);
   // A pause of four minutes gives the road back for as long.
-  desk.Poll(false, 299.0, 310.0);
+  desk.Poll(false, At(299.0), 310.0);
   CHECK(desk.phase() == SetupPhase::kRacing && !desk.RoadWanted());
-  desk.Poll(true, 299.0, 541.0);
+  desk.Poll(true, At(299.0), 541.0);
   CHECK(desk.RoadWanted() == 0.5f);
   // The next race is the game's again.
-  desk.Poll(true, 700.0, 701.0);
+  desk.Poll(true, At(700.0), 701.0);
   CHECK(desk.phase() == SetupPhase::kOff && !desk.RoadWanted());
-  desk.Poll(true, 800.0, 801.0);
+  desk.Poll(true, At(800.0), 801.0);
   CHECK(desk.phase() == SetupPhase::kOff);
 
   // It ends by itself when no other race follows.
   desk.Switch(true);
-  desk.Poll(true, 900.0, 901.0);
+  desk.Poll(true, At(900.0), 901.0);
   CHECK(desk.phase() == SetupPhase::kRacing);
-  desk.Poll(false, 900.0, 1000.0);
+  desk.Poll(false, At(900.0), 1000.0);
   CHECK(desk.phase() == SetupPhase::kRacing);
-  desk.Poll(false, 900.0, 1202.0);
+  desk.Poll(false, At(900.0), 1202.0);
   CHECK(desk.phase() == SetupPhase::kOff);
 
   // Cleared in the race, by the switch and by the setup itself.
   desk.Switch(true);
-  desk.Poll(true, 1300.0, 1301.0);
+  desk.Poll(true, At(1300.0), 1301.0);
   desk.Switch(false);
   CHECK(!desk.RoadWanted());
   desk.Switch(true);
-  desk.Poll(true, 1400.0, 1401.0);
+  desk.Poll(true, At(1400.0), 1401.0);
   CHECK(desk.RoadWanted().has_value());
   CHECK(desk.Save(RaceSetup{}));
   CHECK(desk.phase() == SetupPhase::kOff && !desk.RoadWanted());
-  desk.Poll(false, kNone, 1500.0);
+  desk.Poll(false, nullptr, 1500.0);
+  std::filesystem::remove(file);
+}
+
+// Six cars in two rows, 8 m apart, looking along x.
+RaceRecord Race(double start, std::vector<Vec3> checkpoints = {}) {
+  RaceRecord race;
+  race.start_t = start;
+  for (int i = 0; i < 6; ++i) {
+    RacerSample car;
+    car.t = start;
+    car.driver = static_cast<std::uint64_t>(i + 1);
+    car.at = {100.0 - 8.0 * i, i % 2 == 0 ? 0.0 : 4.0, 5.0};
+    car.heading_x = 1.0;
+    car.model = static_cast<std::uint32_t>(10 + i % 3);
+    race.grid.push_back(car);
+  }
+  double t = start + 1.0;
+  for (const Vec3& at : checkpoints) {
+    race.markers.push_back({t, RaceMarkerKind::kCheckpoint, at});
+    t += 10.0;
+  }
+  return race;
+}
+
+void StartingOver() {
+  const std::vector<Vec3> course = {{300, 0, 5}, {600, 200, 5}, {300, 400, 5}};
+  const RaceRecord first = Race(100.0, course);
+  CHECK(StartedOver(StartOf(first), Race(200.0)));
+  // Other cars in the same places, as long as their kinds were there.
+  RaceRecord next = Race(200.0);
+  std::swap(next.grid[0].model, next.grid[1].model);
+  next.grid[2].model = 0;
+  next.grid[3].at.x += 1.0;
+  CHECK(StartedOver(StartOf(first), next));
+  next.grid[4].model = 99;
+  CHECK(!StartedOver(StartOf(first), next));
+  next = Race(200.0);
+  next.grid[5].at.x += 4.0;  // Between two places.
+  CHECK(!StartedOver(StartOf(first), next));
+  next = Race(200.0);
+  for (RacerSample& car : next.grid) car.heading_x = -1.0;  // The other way round.
+  CHECK(!StartedOver(StartOf(first), next));
+  next = Race(200.0);
+  next.grid.resize(2);
+  CHECK(!StartedOver(StartOf(first), next));
+  CHECK(!StartedOver(RaceStart{}, Race(200.0)));
+  RaceRecord finished = first;
+  finished.markers.push_back({150.0, RaceMarkerKind::kFinish, {0, 0, 5}});
+  CHECK(!StartedOver(StartOf(finished), Race(200.0)));
+
+  // Another course from the same start.
+  CHECK(!LeftTheCourseOf(StartOf(first), Race(200.0)));
+  CHECK(!LeftTheCourseOf(StartOf(first), Race(200.0, course)));
+  CHECK(LeftTheCourseOf(StartOf(first), Race(200.0, {{300, 0, 5}, {900, 0, 5}})));
+  // Further than the race before got: nothing to compare with.
+  CHECK(!LeftTheCourseOf(StartOf(Race(100.0, {{300, 0, 5}})),
+                         Race(200.0, course)));
+  RaceRecord left_over = Race(200.0);
+  left_over.markers.push_back({195.0, RaceMarkerKind::kCheckpoint, {999, 9, 5}});
+  CHECK(!LeftTheCourseOf(StartOf(first), left_over));
+
+  const auto file = Temporary("race_setup_over.json");
+  RaceSetupDesk desk;
+  (void)desk.Load(file);
+  CHECK(desk.Save({0, 0, RoadChoice::kWet}));
+  const auto begin = [&](const RaceRecord& race) {
+    desk.Switch(false);
+    desk.Switch(true);
+    desk.Poll(true, &race, race.start_t);
+    CHECK(desk.RoadWanted().has_value());
+  };
+  begin(first);
+  // Over and over again, with a menu in between.
+  desk.Poll(false, &first, 120.0);
+  RaceRecord second = Race(200.0);
+  desk.Poll(true, &second, 200.0);
+  CHECK(desk.phase() == SetupPhase::kRacing && desk.RoadWanted().has_value());
+  second = Race(200.0, course);
+  desk.Poll(true, &second, 230.0);
+  RaceRecord third = Race(300.0, {{300, 0, 5}});
+  desk.Poll(true, &third, 302.0);
+  CHECK(desk.RoadWanted().has_value());
+  // This time it is finished, and then run once more.
+  third.markers.push_back({400.0, RaceMarkerKind::kFinish, {0, 0, 5}});
+  desk.Poll(true, &third, 400.0);
+  CHECK(desk.RoadWanted().has_value());
+  const RaceRecord fourth = Race(450.0);
+  desk.Poll(true, &fourth, 450.0);
+  CHECK(desk.phase() == SetupPhase::kOff && !desk.RoadWanted());
+
+  begin(first);
+  RaceRecord other = Race(500.0);
+  desk.Poll(true, &other, 500.0);
+  CHECK(desk.RoadWanted().has_value());  // It looks the same so far.
+  other = Race(500.0, {{300, 0, 5}, {900, 0, 5}});
+  desk.Poll(true, &other, 512.0);
+  CHECK(desk.phase() == SetupPhase::kOff && !desk.RoadWanted());
+
+  // The same from what the game shows: a field that is put back to its start.
+  begin(first);
+  RaceSession session;
+  const auto drive = [&](double from, double seconds) {
+    for (double t = from; t < from + seconds; t += 0.1) {
+      for (RacerSample car : Race(0.0).grid) {
+        car.t = t;
+        car.at.x += 20.0 * (t - from);
+        session.AddRacer(car);
+      }
+      (void)session.Poll(t);
+      desk.Poll(true, session.active() ? &session.record() : nullptr, t);
+    }
+  };
+  desk.Switch(false);
+  desk.Switch(true);
+  drive(1000.0, 40.0);
+  CHECK(session.active() && desk.RoadWanted().has_value());
+  const double began = session.record().start_t;
+  drive(1060.0, 20.0);
+  CHECK(session.record().start_t > began);
+  CHECK(desk.RoadWanted().has_value());
+  session.AddMarker({1080.0, RaceMarkerKind::kFinish, {0, 0, 5}});
+  desk.Poll(true, &session.record(), 1080.0);
+  drive(1100.0, 20.0);
+  CHECK(desk.phase() == SetupPhase::kOff);
   std::filesystem::remove(file);
 }
 
@@ -475,7 +606,95 @@ class Counting final : public menu::Canvas {
   std::string all;
 };
 
+void Parts(const SetupParts& parts) {
+  menu::SetupPage page;
+  page.parts = parts;
+  menu::OpenSetup(&page);
+  CHECK(page.open && page.selected == (parts.laps   ? menu::kSetupLaps
+                                       : parts.cars ? menu::kSetupCars
+                                                    : menu::kSetupRoad));
+  CHECK(menu::SetupPanelHeight(page) <= menu::kPanelMaxH);
+  const int shown = 3 + (parts.laps ? 1 : 0) + (parts.cars ? 1 : 0);
+
+  // Every row that is there can be reached and hit, and no other.
+  int rows = 0;
+  for (int row = 0; row < menu::kSetupRowCount; ++row) {
+    const bool here = menu::SetupRowShown(page, row);
+    rows += here ? 1 : 0;
+    const int hit =
+        menu::SetupRowAt(page, 100.0f, menu::SetupRowTop(page, row) + 5.0f);
+    CHECK((hit == row) == here);
+  }
+  CHECK(rows == shown);
+  const int first = page.selected;
+  for (int i = 0; i < shown; ++i) {
+    (void)menu::SetupPress(&page, menu::Action::kDown);
+    CHECK(menu::SetupRowShown(page, page.selected));
+  }
+  CHECK(page.selected == first);
+  (void)menu::SetupPress(&page, menu::Action::kUp);
+  CHECK(page.selected == menu::kSetupBack);
+
+  CHECK(!menu::SetupRowWorks(page, menu::kSetupUse));
+  page.selected = menu::kSetupUse;
+  CHECK(!menu::SetupPress(&page, menu::Action::kEnter).on);
+  // In the file, but not in this version: nothing to switch on.
+  page.setup = {10, 0, RoadChoice::kGame};
+  CHECK(menu::SetupRowWorks(page, menu::kSetupUse) == parts.laps);
+  page.setup = {0, 8, RoadChoice::kGame};
+  CHECK(menu::SetupRowWorks(page, menu::kSetupUse) == parts.cars);
+  page.setup = RaceSetup{};
+  page.selected = menu::kSetupLaps;
+  CHECK(menu::SetupPress(&page, menu::Action::kRight).setup.laps ==
+        (parts.laps ? 5 : 0));
+  page.selected = menu::kSetupCars;
+  CHECK(menu::SetupPress(&page, menu::Action::kRight).setup.cars ==
+        (parts.cars ? 4 : 0));
+  page.selected = menu::kSetupRoad;
+  CHECK(menu::SetupPress(&page, menu::Action::kLeft).setup == RaceSetup{});
+  page.setup = menu::SetupPress(&page, menu::Action::kRight).setup;
+  CHECK(page.setup.road == RoadChoice::kDamp);
+  page.setup = menu::SetupPress(&page, menu::Action::kRight).setup;
+  CHECK(menu::SetupPress(&page, menu::Action::kRight).setup.road ==
+        RoadChoice::kWet);
+  CHECK(menu::SetupPress(&page, menu::Action::kEnter).setup == RaceSetup{});
+  page.selected = menu::kSetupUse;
+  CHECK(menu::SetupPress(&page, menu::Action::kEnter).on);
+  page.phase = SetupPhase::kWaiting;
+  CHECK(!menu::SetupPress(&page, menu::Action::kEnter).on);
+  const auto reset = menu::SetupPress(&page, menu::Action::kReset);
+  CHECK(reset.setup == RaceSetup{} && !reset.on && !reset.close);
+  // Moving about switches nothing.
+  for (int i = 0; i < shown; ++i) {
+    const auto wish = menu::SetupPress(&page, menu::Action::kDown);
+    CHECK(wish.on && wish.setup == page.setup && !wish.close);
+  }
+  page.selected = menu::kSetupBack;
+  CHECK(menu::SetupPress(&page, menu::Action::kEnter).close);
+  CHECK(!menu::SetupPress(&page, menu::Action::kRight).close);
+  CHECK(menu::SetupRowAt(page, 100.0f, 0.0f) == -1);
+  CHECK(menu::SetupRowAt(page, 100.0f, menu::SetupPanelHeight(page)) == -1);
+  CHECK(!menu::SetupClick(&page, 100.0f, 20.0f).close);
+
+  for (const SetupPhase phase :
+       {SetupPhase::kOff, SetupPhase::kWaiting, SetupPhase::kRacing}) {
+    page.phase = phase;
+    for (page.selected = 0; page.selected < menu::kSetupRowCount;
+         ++page.selected) {
+      Counting canvas;
+      canvas.height = menu::SetupPanelHeight(page);
+      menu::DrawSetup(page, phase == SetupPhase::kOff, "test", &canvas);
+      CHECK(canvas.inside);
+      CHECK((canvas.all.find("Length\n") != std::string::npos) == parts.laps);
+      CHECK((canvas.all.find("Cars in the race\n") != std::string::npos) ==
+            parts.cars);
+    }
+  }
+}
+
 void Page() {
+  const SetupParts ours;
+  CHECK(!ours.laps && !ours.cars && ours.road);
   // The row on the main page: last before the report, and it changes no setting.
   CHECK(menu::kRowSetup + 1 == menu::kRowReport);
   menu::Screen screen;
@@ -496,56 +715,9 @@ void Page() {
   CHECK(screen.setup.open);
   screen.tweaks_open = true;
   CHECK(menu::PanelHeight(screen) <= menu::kPanelMaxH);
-  CHECK(menu::SetupPanelHeight() <= menu::kPanelMaxH);
 
-  menu::SetupPage page;
-  CHECK(!menu::SetupRowWorks(page, menu::kSetupUse));
-  CHECK(menu::SetupRowWorks(page, menu::kSetupLaps) == kLapsReady);
-  CHECK(menu::SetupRowWorks(page, menu::kSetupCars) == kCarsReady);
-  page.selected = menu::kSetupUse;
-  CHECK(!menu::SetupPress(&page, menu::Action::kEnter).on);
-  if (!kLapsReady) {
-    page.selected = menu::kSetupLaps;
-    CHECK(menu::SetupPress(&page, menu::Action::kRight).setup == RaceSetup{});
-  }
-  page.selected = menu::kSetupRoad;
-  CHECK(menu::SetupPress(&page, menu::Action::kLeft).setup == RaceSetup{});
-  page.setup = menu::SetupPress(&page, menu::Action::kRight).setup;
-  CHECK(page.setup.road == RoadChoice::kDamp);
-  page.setup = menu::SetupPress(&page, menu::Action::kRight).setup;
-  CHECK(menu::SetupPress(&page, menu::Action::kRight).setup.road ==
-        RoadChoice::kWet);
-  CHECK(menu::SetupPress(&page, menu::Action::kEnter).setup == RaceSetup{});
-  page.selected = menu::kSetupUse;
-  CHECK(menu::SetupPress(&page, menu::Action::kEnter).on);
-  page.phase = SetupPhase::kWaiting;
-  CHECK(!menu::SetupPress(&page, menu::Action::kEnter).on);
-  const auto reset = menu::SetupPress(&page, menu::Action::kReset);
-  CHECK(reset.setup == RaceSetup{} && !reset.on && !reset.close);
-  // Moving about switches nothing.
-  for (int i = 0; i < menu::kSetupRowCount; ++i) {
-    const auto wish = menu::SetupPress(&page, menu::Action::kDown);
-    CHECK(wish.on && wish.setup == page.setup && !wish.close);
-  }
-  page.selected = menu::kSetupBack;
-  CHECK(menu::SetupPress(&page, menu::Action::kEnter).close);
-  CHECK(!menu::SetupPress(&page, menu::Action::kRight).close);
-  CHECK(menu::SetupRowAt(100.0f, 0.0f) == -1);
-  CHECK(menu::SetupRowAt(100.0f, menu::SetupPanelHeight()) == -1);
-  CHECK(!menu::SetupClick(&page, 100.0f, 20.0f).close);
-
-  for (const SetupPhase phase :
-       {SetupPhase::kOff, SetupPhase::kWaiting, SetupPhase::kRacing}) {
-    page.phase = phase;
-    for (page.selected = 0; page.selected < menu::kSetupRowCount;
-         ++page.selected) {
-      Counting canvas;
-      canvas.height = menu::SetupPanelHeight();
-      menu::DrawSetup(page, phase == SetupPhase::kOff, "test", &canvas);
-      CHECK(canvas.inside);
-      CHECK((canvas.all.find("Not in this version") != std::string::npos) ==
-            (!kLapsReady || !kCarsReady));
-    }
+  for (const bool laps : {false, true}) {
+    for (const bool cars : {false, true}) Parts({laps, cars, true});
   }
   screen.setup.open = false;
   Counting canvas;
@@ -563,6 +735,7 @@ int main() {
   Rules();
   Storage();
   WhenItCounts();
+  StartingOver();
   Borrowed();
   Page();
   std::printf("%d checks, %d failed\n", checks, failures);

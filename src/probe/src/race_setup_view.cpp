@@ -25,7 +25,6 @@ constexpr float kAboutH = 122.0f;
 constexpr float kFootH = 86.0f;
 
 constexpr char kAsInGame[] = "As in the game";
-constexpr char kNotYet[] = "Not in this version";
 
 constexpr const char* kLabels[kSetupRowCount] = {
     "Length", "Cars in the race", "Road", "Use it for the next race", "Back"};
@@ -55,15 +54,7 @@ const char* RoadName(core::RoadChoice road) {
                                           : kAsInGame;
 }
 
-bool Ready(int row) {
-  return row == kSetupLaps   ? core::kLapsReady
-         : row == kSetupCars ? core::kCarsReady
-         : row == kSetupRoad ? core::kRoadReady
-                             : true;
-}
-
 std::string ValueText(const SetupPage& page, int row) {
-  if (!Ready(row)) return kNotYet;
   const core::RaceSetup& setup = page.setup;
   switch (row) {
     case kSetupLaps:
@@ -86,18 +77,9 @@ using Lines = std::array<std::string, 4>;
 Lines Describe(const SetupPage& page) {
   switch (page.selected) {
     case kSetupLaps:
-      if (!core::kLapsReady) {
-        return {"Longer races are not in this version.",
-                "They work in our own tests, but it is not settled yet what the game",
-                "would do with the result of such a race."};
-      }
       return {"Races over several laps get at least this many. They never get shorter,",
               "and races from one place to another stay as they are."};
     case kSetupCars:
-      if (!core::kCarsReady) {
-        return {"Smaller fields are not in this version.",
-                "No race with fewer cars has been run yet."};
-      }
       return {"The field has no more cars than this, yours included."};
     case kSetupRoad:
       return {"Makes the road wet for the race, without rain: less grip for everybody.",
@@ -108,8 +90,8 @@ Lines Describe(const SetupPage& page) {
         return {"Everything above is as in the game, so there is nothing to switch on."};
       }
       return {"On: the next race you start is run like this, whichever it is.",
-              "It counts once and then switches itself off. Starting a race over is",
-              "a new race. It is also off whenever the game starts."};
+              "It counts once and then switches itself off. Starting that race over before",
+              "its finish keeps it. It is also off whenever the game starts."};
     default:
       return {"Back to the other settings."};
   }
@@ -154,28 +136,54 @@ SetupWish Change(const SetupPage& page, int row, int by, bool enter) {
 
 }  // namespace
 
+bool SetupRowShown(const SetupPage& page, int row) {
+  return row == kSetupLaps   ? page.parts.laps
+         : row == kSetupCars ? page.parts.cars
+         : row == kSetupRoad ? page.parts.road
+                             : true;
+}
+
 bool SetupRowWorks(const SetupPage& page, int row) {
-  if (row == kSetupUse) return core::ChangesAnything(page.setup);
-  return Ready(row);
+  if (row == kSetupUse) return core::ChangesAnything(page.setup, page.parts);
+  return SetupRowShown(page, row);
 }
 
-float SetupPanelHeight() {
-  return kFirst + kRowH * static_cast<float>(kSetupRowCount) + kAboutH + kFootH;
+float SetupRowTop(const SetupPage& page, int row) {
+  float top = kFirst;
+  for (int i = 0; i < row; ++i) {
+    if (SetupRowShown(page, i)) top += kRowH;
+  }
+  return top;
 }
 
-int SetupRowAt(float x, float y) {
-  if (x < 14.0f || x > kPanelW - 14.0f || y < kFirst) return -1;
-  const int row = static_cast<int>((y - kFirst) / kRowH);
-  return row < kSetupRowCount ? row : -1;
+float SetupPanelHeight(const SetupPage& page) {
+  return SetupRowTop(page, kSetupRowCount) + kAboutH + kFootH;
+}
+
+int SetupRowAt(const SetupPage& page, float x, float y) {
+  if (x < 14.0f || x > kPanelW - 14.0f) return -1;
+  for (int row = 0; row < kSetupRowCount; ++row) {
+    const float top = SetupRowTop(page, row);
+    if (SetupRowShown(page, row) && y >= top && y < top + kRowH) return row;
+  }
+  return -1;
+}
+
+void OpenSetup(SetupPage* page) {
+  page->open = true;
+  page->selected = 0;
+  while (!SetupRowShown(*page, page->selected)) ++page->selected;
 }
 
 SetupWish SetupPress(SetupPage* page, Action action) {
   switch (action) {
     case Action::kUp:
     case Action::kDown:
-      page->selected = (page->selected +
-                        (action == Action::kDown ? 1 : kSetupRowCount - 1)) %
-                       kSetupRowCount;
+      do {
+        page->selected = (page->selected +
+                          (action == Action::kDown ? 1 : kSetupRowCount - 1)) %
+                         kSetupRowCount;
+      } while (!SetupRowShown(*page, page->selected));
       return Keep(*page);
     case Action::kReset:
       return {};
@@ -186,7 +194,7 @@ SetupWish SetupPress(SetupPage* page, Action action) {
 }
 
 SetupWish SetupClick(SetupPage* page, float x, float y) {
-  const int row = SetupRowAt(x, y);
+  const int row = SetupRowAt(*page, x, y);
   if (row < 0) return Keep(*page);
   page->selected = row;
   return Change(*page, row, 1, true);
@@ -200,7 +208,7 @@ std::string SetupSummary(const SetupPage& page) {
 
 void DrawSetup(const SetupPage& page, bool off, const char* version,
                Canvas* canvas) {
-  const float height = SetupPanelHeight();
+  const float height = SetupPanelHeight(page);
   DrawFrame(height, version, off, canvas);
   canvas->Text("Race setup", kLeft, 108.0f, 26.0f, kText, 0, true);
   const char* const state =
@@ -210,7 +218,8 @@ void DrawSetup(const SetupPage& page, bool off, const char* version,
   canvas->Text(state, kRight, 114.0f, 18.0f,
                page.phase == core::SetupPhase::kOff ? kMuted : kGood, 2, false);
   for (int row = 0; row < kSetupRowCount; ++row) {
-    const float top = kFirst + kRowH * static_cast<float>(row);
+    if (!SetupRowShown(page, row)) continue;
+    const float top = SetupRowTop(page, row);
     const bool works = SetupRowWorks(page, row);
     if (row == page.selected) {
       canvas->Rect(14.0f, top + 2.0f, kPanelW - 28.0f, kRowH - 4.0f, kSelected);
@@ -230,7 +239,7 @@ void DrawSetup(const SetupPage& page, bool off, const char* version,
                  row == kSetupUse);
   }
   const Lines lines = Describe(page);
-  float y = kFirst + kRowH * static_cast<float>(kSetupRowCount) + 10.0f;
+  float y = SetupRowTop(page, kSetupRowCount) + 10.0f;
   for (std::size_t i = 0; i < lines.size(); ++i) {
     canvas->Text(lines[i].c_str(), kLeft, y, 18.0f, i == 0 ? kText : kMuted, 0,
                  false);

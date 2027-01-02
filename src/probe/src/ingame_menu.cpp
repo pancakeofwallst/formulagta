@@ -670,7 +670,7 @@ struct IngameMenuRuntime::Window {
     const int w = static_cast<int>(std::lround(race_ai::menu::kPanelW * scale));
     const float panel = asking ? race_ai::menu::CrashPanelHeight()
                         : screen.setup.open
-                            ? race_ai::menu::SetupPanelHeight()
+                            ? race_ai::menu::SetupPanelHeight(screen.setup)
                             : race_ai::menu::PanelHeight(screen);
     const float tallest = asking ? panel : race_ai::menu::kPanelMaxH;
     const int h = static_cast<int>(std::lround(panel * scale));
