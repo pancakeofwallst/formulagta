@@ -40,6 +40,11 @@ class IngameMenuRuntime final {
     camera_works_.store(works, std::memory_order_release);
   }
 
+  // The same for nitrous in opponents' cars.
+  void SetNitrousWorks(bool works) noexcept {
+    nitrous_works_.store(works, std::memory_order_release);
+  }
+
   // The player wants races recorded for a problem report. Off at every start.
   [[nodiscard]] bool report_wanted() const noexcept {
     return report_wanted_.load(std::memory_order_acquire);
@@ -115,4 +120,5 @@ class IngameMenuRuntime final {
   std::atomic<bool> crash_waiting_{false};
   std::atomic<bool> off_{false};
   std::atomic<bool> camera_works_{false};
+  std::atomic<bool> nitrous_works_{false};
 };

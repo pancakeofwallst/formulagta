@@ -23,6 +23,7 @@ set(race_ai_core_sources
   core/src/fast_line.cpp
   core/src/gearbox.cpp
   core/src/mixed_grid.cpp
+  core/src/nitrous.cpp
   core/src/racing_line.cpp
   core/src/road_manners.cpp
   core/src/road_objects.cpp
@@ -49,6 +50,7 @@ set(race_ai_probe_sources
   probe/src/interpreter_tap.cpp
   probe/src/max_sound.cpp
   probe/src/menu_view.cpp
+  probe/src/nitrous_trace.cpp
   probe/src/plugin.cpp
   probe/src/problem_report.cpp
   probe/src/race_camera.cpp

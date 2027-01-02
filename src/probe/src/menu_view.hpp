@@ -20,6 +20,7 @@ enum Row : int {
   kRowVerstappen,
   kRowFun,
   kRowSlipstream,
+  kRowNitrous,
   kRowDifficulty,
   kRowTweaks,
   kRowPace,
@@ -52,6 +53,8 @@ struct Screen {
   bool tweaks_open = false;
   // The mod can change the view in this game. Without that there is no such row.
   bool camera_works = false;
+  // The same for nitrous in opponents' cars.
+  bool nitrous_works = false;
   // Races are being recorded for a problem report. Never saved: it is off again
   // at every start of the game.
   bool recording = false;
@@ -90,6 +93,7 @@ class Canvas {
 [[nodiscard]] float PanelHeight(const Screen& screen);
 // Shows or hides the row for the view, and never leaves a hidden one selected.
 void SetCameraWorks(Screen* screen, bool works);
+void SetNitrousWorks(Screen* screen, bool works);
 
 void Draw(const Screen& screen, const char* version, Canvas* canvas);
 // The empty panel for a page of its own, and whether the mod is off.

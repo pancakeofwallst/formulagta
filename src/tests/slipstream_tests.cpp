@@ -1,8 +1,7 @@
 // The slipstream's selector, its on/off test and the wake model. From src:
-//   g++ -std=c++17 -Wall -Wextra -Icore/include -Iprobe/src -o /tmp/slipstream_tests
-//     tests/slipstream_tests.cpp probe/src/menu_view.cpp core/src/aerodynamics.cpp
-//     core/src/slipstream.cpp core/src/live_menu.cpp core/src/json.cpp core/src/rng.cpp
-//     core/src/driver_policy.cpp && /tmp/slipstream_tests
+//   clang++ -std=c++17 -Wall -Wextra -Icore/include -Iprobe/src -o /tmp/slipstream_tests
+//     tests/slipstream_tests.cpp core/src/*.cpp probe/src/menu_view.cpp
+//     probe/src/race_setup_view.cpp && /tmp/slipstream_tests
 #include "race_ai/core/aerodynamics.hpp"
 #include "race_ai/core/live_menu.hpp"
 #include "race_ai/core/slipstream.hpp"

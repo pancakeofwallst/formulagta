@@ -3,9 +3,8 @@
 //
 // From src:
 //   clang++ -std=c++17 -Wall -Wextra -Icore/include -Iprobe/src
-//     tests/race_camera_tests.cpp core/src/race_camera.cpp core/src/live_menu.cpp
-//     core/src/json.cpp core/src/driver_policy.cpp core/src/rng.cpp
-//     probe/src/menu_view.cpp -o race_camera_tests && ./race_camera_tests
+//     tests/race_camera_tests.cpp core/src/*.cpp
+//     probe/src/menu_view.cpp probe/src/race_setup_view.cpp -o race_camera_tests && ./race_camera_tests
 
 #include "menu_view.hpp"
 #include "race_ai/core/live_menu.hpp"

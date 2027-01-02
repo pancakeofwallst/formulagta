@@ -438,6 +438,8 @@ struct IngameMenuRuntime::Window {
     screen.state = owner->Snapshot();
     screen.course = owner->CourseStatus();
     screen.camera_works = owner->camera_works_.load(std::memory_order_acquire);
+    screen.nitrous_works =
+        owner->nitrous_works_.load(std::memory_order_acquire);
     TellOff();
     if (!screen.off) screen.status = kReadyText;
     screen.recording = owner->report_wanted();
@@ -591,6 +593,13 @@ struct IngameMenuRuntime::Window {
     dirty = true;
   }
 
+  void TellNitrous() {
+    const bool works = owner->nitrous_works_.load(std::memory_order_acquire);
+    if (works == screen.nitrous_works) return;
+    race_ai::menu::SetNitrousWorks(&screen, works);
+    dirty = true;
+  }
+
   // Says how it stands with the recording for a report.
   void TellReport() {
     report_seen = owner->report_news_.load(std::memory_order_acquire);
@@ -647,6 +656,7 @@ struct IngameMenuRuntime::Window {
         next.extra_speed == now.extra_speed &&
         next.fun_mode == now.fun_mode &&
         next.slipstream == now.slipstream &&
+        next.opponent_nitrous == now.opponent_nitrous &&
         next.aggression == now.aggression &&
         next.native_catchup_disabled == now.native_catchup_disabled &&
         next.race_camera == now.race_camera) {
@@ -973,6 +983,7 @@ void IngameMenuRuntime::ThreadMain() {
         window.TellOpened();
         window.TellOff();
         window.TellCamera();
+        window.TellNitrous();
         if (!window.asking) window.TellSetup();
         if (!window.asking && report_news_.load(std::memory_order_acquire) !=
             window.report_seen) {
